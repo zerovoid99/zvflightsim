@@ -1,0 +1,154 @@
+# ZV Flight Sim
+
+Cross-platform (macOS, Windows, Linux) flight simulator in Rust.
+
+- Rendering: Bevy 0.20 (wgpu: Metal / DX12 / Vulkan)
+- Flight dynamics: JSBSim 1.3.3 (C++, LGPL-2.1) via a C ABI shim in `crates/jsbsim`
+- World: WGS84 ellipsoid, f64 ECEF positions, camera-relative f32 rendering
+
+## Build
+
+Requirements: Rust (stable), CMake, a C++17 compiler (Xcode CLT on macOS,
+MSVC Build Tools on Windows).
+
+```sh
+git submodule update --init --depth 1
+cargo run --release
+```
+
+The first build compiles JSBSim (a few minutes).
+
+Environment options:
+
+| Variable | Effect |
+|---|---|
+| `ZV_CAMERA=cockpit` | start in the cockpit view |
+| `ZV_START=air` | start 3000 ft above the runway at 100 kt |
+| `ZV_AIRCRAFT=<id>` | fly `assets/aircraft/<id>/aircraft.toml` (default `c172p`) |
+| `ZV_AIRPORT=<ICAO>` | start airport (default `WIHH`) |
+| `ZV_RUNWAY=<ident>` | start runway end, e.g. `24` (default: longest runway, low end) |
+| `ZV_NO_FOG=1` | disable distance haze |
+| `ZV_WEATHER` | `live` (default: nearest METAR, refreshed every 15 min), `clear`, or a raw METAR string |
+| `ZV_VIEW=yaw,pitch` | initial head direction in degrees (e.g. `-60,-10`) |
+| `ZV_MUTE=1` | start with sound muted |
+| `ZV_DATA_DIR` / `ZV_CONFIG_DIR` / `ZV_CACHE_DIR` | override the assets / config / download cache directories |
+
+## Controls
+
+| Key | Action |
+|---|---|
+| W/S or Up/Down | pitch (S/Down = pull) |
+| A/D or Left/Right | roll |
+| Q/E | rudder / nosewheel |
+| `=` / `-` | throttle |
+| `[` / `]` | pitch trim |
+| F / V | flaps down / up |
+| B (hold) | brakes |
+| P | parking brake (set at start) |
+| C | chase / cockpit camera |
+| I | toggle the instrument panel (per camera mode) |
+| F7 | device monitor: connected controllers and live axis values |
+| F8 | start / finish controller calibration |
+| Right mouse drag | look around (cockpit) / orbit (chase) |
+| Mouse wheel | zoom (field of view) |
+| Middle click | reset view |
+| M | mute / unmute |
+| F9 | refresh live weather |
+| Space | pause |
+| R | reset to runway |
+
+## Joystick, HOTAS, yoke, pedals
+
+Bindings live in `controls.toml` in the per-user config directory
+(macOS: `~/Library/Application Support/lab.ZeroVoid.ZvFlightSim/`,
+Windows: `%APPDATA%\ZeroVoid\ZvFlightSim\config\`). It is created with a
+documented gamepad layout on first run.
+
+1. Press F7 to see each device's name and which `axis:N` / button moves.
+2. Add `[[axis]]` / `[[button]]` entries (action, device-name substring,
+   input, invert, deadzone, expo) and restart.
+3. Centre the controls, press F8, sweep every axis to both stops, re-centre,
+   press F8. The calibration is written back into `controls.toml`.
+
+Keyboard and devices combine: stick axes add up, levers (throttle/mixture)
+follow the hardware only when it moves.
+
+## World data
+
+Terrain streams at runtime as a Web-Mercator quadtree (zoom 2–15) refined
+around the camera, built on worker threads and cached on disk
+(`~/Library/Caches/lab.ZeroVoid.ZvFlightSim` on macOS, the platform cache
+directory elsewhere). The flight model reads ground height from the same
+data, so wheels touch the visible ground.
+
+| Data | Source | Licence |
+|---|---|---|
+| Elevation | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium PNG, AWS Open Data) | various open (SRTM, etc.), attribution required |
+| Imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services GmbH | CC BY 4.0 (later years are CC BY-NC-SA) |
+| Airports, runways | [OurAirports](https://ourairports.com/data/) | public domain |
+
+Sources are set in `terrain.toml` in the config directory (written on first
+run); any XYZ tile server works. Terrain around every runway within ~50 km
+is flattened to the runway elevation. Offline, the sim falls back to a
+built-in WIHH runway on a sea-level backdrop.
+
+Known simplification: heights are applied above the WGS84 ellipsoid with no
+geoid correction (error up to tens of metres, consistent between visuals and
+physics).
+
+## Weather and sound
+
+Live weather comes from the nearest METAR on aviationweather.gov. It sets
+JSBSim's wind (with a boundary-layer profile up to ~600 m), MIL-F-8785C
+turbulence from wind and gusts, temperature deviation and sea-level pressure.
+The altimeter is set to the reported QNH and reads from pressure altitude, so
+it shows the usual errors on non-standard days. The scene uses the reported
+visibility for haze and draws the cloud layers: cumulus puffs for FEW/SCT,
+plus a solid deck for BKN/OVC. Sunlight dims under cloud, and visibility drops
+inside a deck.
+
+Sound is synthesised in real time with no sample files:
+- engine firing pulses at the cylinder rate, with exhaust resonance;
+- propeller blade-pass buzz;
+- airflow noise that rises with airspeed;
+- tyre rumble on the ground;
+- the stall warning horn.
+
+In the cockpit view the mix is muffled.
+
+## Aircraft
+
+`assets/aircraft/<id>/aircraft.toml` links a JSBSim model (`fdm`) to a glTF
+model and lists animated nodes (propeller, ailerons, elevator, rudder,
+flaps). The bundled C172 model is a generated low-poly stand-in
+(`python3 tools/gen_c172_glb.py`); replace `model` with an artist-made glTF
+in glTF axes (+Y up, +Z forward) with its origin at the CG, and match the
+node names.
+
+## License
+
+ZV Flight Sim is open source, dual-licensed under either of
+
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option. Unless you explicitly state otherwise, any contribution you
+intentionally submit for inclusion in this work, as defined in the Apache-2.0
+license, is dual-licensed as above, without any additional terms or
+conditions.
+
+### Third-party components
+
+| Component | License |
+|---|---|
+| JSBSim (`vendor/jsbsim`, linked by `crates/jsbsim`) | LGPL-2.1-or-later |
+| JSBSim aircraft, engine and systems data (`assets/jsbsim`) | LGPL-2.1-or-later, see [assets/jsbsim/README.md](assets/jsbsim/README.md) |
+| Bevy and other Rust dependencies | mostly MIT OR Apache-2.0, see `Cargo.lock` |
+
+JSBSim is linked statically. This complies with the LGPL because the complete
+source is available here, so anyone can rebuild against a modified JSBSim.
+Binary releases must include JSBSim's license text and point to this source.
+
+The terrain, imagery, airport and weather data are downloaded at runtime from
+the providers listed under [World data](#world-data). This repository does not
+redistribute that data, and the attribution is shown on screen.

@@ -1,0 +1,131 @@
+# Aircraft definition: ties a JSBSim flight model to a visual model.
+name = "Cessna 172P"
+# JSBSim model name under assets/jsbsim/aircraft/.
+fdm = "c172p"
+# glTF/GLB path relative to assets/. The model is expected in glTF axes
+# (+Y up, +Z forward) with its origin at the JSBSim CG; use the fields below
+# to correct models that are not.
+model = "aircraft/c172p/c172p.glb"
+# Extra offset in the body frame (metres, x forward, y right, z down).
+model_offset = [0.0, 0.0, 0.0]
+model_scale = 1.0
+# Pilot's eye relative to the JSBSim eyepoint (body frame, metres): the
+# C172 eyepoint is on the centreline; the pilot sits in the left seat.
+eye_offset = [0.0, -0.27, 0.0]
+
+# Gauge cluster on the instrument panel (body frame: x fwd, y right, z down).
+[panel]
+center = [0.657, -0.25, 0.05]
+size = [0.27, 0.18]
+tilt_deg = 12.0
+
+# Animated nodes. `source`: propeller, aileron_left, aileron_right,
+# elevator, rudder, flaps. `axis` is the hinge axis in the node's own frame;
+# `scale` multiplies the deflection (use -1 to flip direction).
+# JSBSim signs: ailerons/elevator/flaps positive = trailing edge down,
+# rudder positive = trailing edge right (nose right).
+
+[[animate]]
+node = "Propeller"
+source = "propeller"
+axis = [0.0, 0.0, 1.0]
+
+[[animate]]
+node = "AileronLeft"
+source = "aileron_left"
+axis = [1.0, 0.0, 0.0]
+scale = -1.0
+
+[[animate]]
+node = "AileronRight"
+source = "aileron_right"
+axis = [1.0, 0.0, 0.0]
+scale = -1.0
+
+[[animate]]
+node = "Elevator"
+source = "elevator"
+axis = [1.0, 0.0, 0.0]
+scale = -1.0
+
+[[animate]]
+node = "Rudder"
+source = "rudder"
+axis = [0.0, 1.0, 0.0]
+
+[[animate]]
+node = "FlapLeft"
+source = "flaps"
+axis = [1.0, 0.0, 0.0]
+scale = -1.0
+
+[[animate]]
+node = "FlapRight"
+source = "flaps"
+axis = [1.0, 0.0, 0.0]
+scale = -1.0
+
+# Cockpit controls. `mode = "translate"` slides along `axis` (metres per
+# unit input). Pitch: +elevator (push) moves the yoke forward. Roll: +aileron
+# turns the wheel clockwise as seen by the pilot.
+[[animate]]
+node = "YokeLeft"
+source = "stick_pitch"
+mode = "translate"
+axis = [0.0, 0.0, 1.0]
+scale = 0.07
+
+[[animate]]
+node = "YokeLeft"
+source = "stick_roll"
+axis = [0.0, 0.0, 1.0]
+scale = 1.2
+
+[[animate]]
+node = "YokeRight"
+source = "stick_pitch"
+mode = "translate"
+axis = [0.0, 0.0, 1.0]
+scale = 0.07
+
+[[animate]]
+node = "YokeRight"
+source = "stick_roll"
+axis = [0.0, 0.0, 1.0]
+scale = 1.2
+
+[[animate]]
+node = "PedalLeft"
+source = "pedals"
+mode = "translate"
+axis = [0.0, 0.0, 1.0]
+scale = -0.05
+
+[[animate]]
+node = "PedalRight"
+source = "pedals"
+mode = "translate"
+axis = [0.0, 0.0, 1.0]
+scale = 0.05
+
+[[animate]]
+node = "Throttle"
+source = "throttle"
+mode = "translate"
+axis = [0.0, 0.0, 1.0]
+scale = 0.07
+
+# Propeller blur: above ~400 RPM (42 rad/s) show the disc, hide the blades.
+[[animate]]
+node = "PropDisc"
+source = "propeller"
+mode = "visible_above"
+axis = [0.0, 0.0, 1.0]
+scale = 42.0
+
+[[animate]]
+node = "Propeller"
+source = "propeller"
+mode = "visible_below"
+axis = [0.0, 0.0, 1.0]
+scale = 42.0

@@ -1,0 +1,131 @@
+//! Text HUD with the basic flight numbers. Real instruments (render-to-
+//! texture gauges, PFD) come in step 3.
+
+use bevy::prelude::*;
+
+use crate::input::PilotControls;
+use crate::airports::StartLocation;
+use crate::sim::Sim;
+use crate::terrain::TerrainStatus;
+use crate::weather::Weather;
+
+#[derive(Component)]
+struct HudText;
+
+#[derive(Component)]
+struct AttributionText;
+
+pub struct HudPlugin;
+
+impl Plugin for HudPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, spawn_hud).add_systems(Update, update_hud);
+    }
+}
+
+const HELP: &str = "W/S or Up/Down pitch   A/D or Left/Right roll   Q/E rudder\n\
+= / - throttle   [ / ] trim   F/V flaps   B brakes   P parking brake\n\
+C camera   I instruments   Space pause   R reset   F7 devices   F8 calibrate   F9 weather";
+
+fn spawn_hud(mut commands: Commands) {
+    let font = TextFont {
+        font_size: FontSize::Px(15.0),
+        ..default()
+    };
+    commands.spawn((
+        HudText,
+        Text::new(""),
+        font.clone(),
+        TextColor(Color::srgb(0.85, 1.0, 0.85)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(12.0),
+            left: px(12.0),
+            ..default()
+        },
+    ));
+    commands.spawn((
+        AttributionText,
+        Text::new(""),
+        TextFont {
+            font_size: FontSize::Px(11.0),
+            ..default()
+        },
+        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6)),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: px(4.0),
+            right: px(8.0),
+            ..default()
+        },
+    ));
+    commands.spawn((
+        Text::new(HELP),
+        font,
+        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.75)),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: px(12.0),
+            left: px(12.0),
+            ..default()
+        },
+    ));
+}
+
+/// Angles are in degrees; the default font has no ° glyph.
+fn update_hud(
+    sim: Res<Sim>,
+    pc: Res<PilotControls>,
+    terrain: Res<TerrainStatus>,
+    weather: Res<Weather>,
+    start: Res<StartLocation>,
+    mut q: Query<&mut Text, (With<HudText>, Without<AttributionText>)>,
+    mut attribution: Query<&mut Text, With<AttributionText>>,
+) {
+    if let Ok(mut a) = attribution.single_mut()
+        && a.0 != terrain.attribution
+    {
+        a.0 = terrain.attribution.clone();
+    }
+    let Ok(mut text) = q.single_mut() else { return };
+    let s = &sim.curr;
+    let c = &pc.0;
+    let mut out = format!(
+        "IAS {:>5.0} kt   GS {:>4.0} kt\n\
+         ALT {:>6.0} ft   AGL {:>6.0} ft   VS {:>+6.0} fpm\n\
+         HDG {:>5.0}   PITCH {:>+5.1}   BANK {:>+5.1}   AoA {}\n\
+         T+{:>6.1}s   RPM {:>5.0}   THR {:>3.0}%   FLAPS {:>2.0}   TRIM {:>+4.2}\n\
+         {}{}",
+        s.ias_kts,
+        s.ground_speed_kts,
+        s.height / 0.3048,
+        s.height_agl / 0.3048,
+        s.vertical_speed_fpm,
+        s.psi.to_degrees().rem_euclid(360.0),
+        s.theta.to_degrees(),
+        s.phi.to_degrees(),
+        // AoA is meaningless with no airflow.
+        if s.ias_kts > 20.0 { format!("{:>+5.1}", s.alpha_deg) } else { "  ---".into() },
+        s.sim_time,
+        s.engine_rpm,
+        c.throttle * 100.0,
+        c.flaps * 30.0,
+        c.pitch_trim,
+        if s.on_ground { "ON GROUND  " } else { "" },
+        if c.parking_brake { "PARKING BRAKE" } else if c.brake_left > 0.0 { "BRAKES" } else { "" },
+    );
+    out.push_str(&format!("\n{}   terrain {} tiles", start.label, terrain.loaded));
+    out.push_str(&format!("\n{}: {}", weather.status, weather.metar.summary()));
+    if terrain.pending > 0 {
+        out.push_str(&format!(", loading {}", terrain.pending));
+    }
+    if let Some(err) = &terrain.error {
+        out.push_str(&format!("\nterrain: {}", err.chars().take(90).collect::<String>()));
+    }
+    if let Some(err) = &sim.error {
+        out.push_str(&format!("\n\nFDM ERROR: {err}  (R to reset)"));
+    } else if sim.paused {
+        out.push_str("\n\nPAUSED");
+    }
+    text.0 = out;
+}

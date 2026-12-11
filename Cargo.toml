@@ -1,0 +1,30 @@
+[workspace]
+members = ["crates/jsbsim"]
+resolver = "3"
+
+[package]
+name = "zvflightsim"
+version = "0.1.0"
+edition = "2024"
+description = "Cross-platform flight simulator: Bevy, JSBSim, real-world terrain and weather"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+zv-jsbsim = { path = "crates/jsbsim" }
+bevy = "0.20.1"
+anyhow = "1"
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+ureq = "3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+csv = "1"
+serde_json = "1"
+
+# Optimise dependencies (Bevy, wgpu) even in dev builds; our own code stays
+# fast to compile.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

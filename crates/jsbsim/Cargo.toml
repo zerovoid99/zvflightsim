@@ -1,0 +1,13 @@
+[package]
+name = "zv-jsbsim"
+version = "0.1.0"
+edition = "2024"
+description = "Safe Rust wrapper around the JSBSim flight dynamics model (LGPL-2.1)"
+license = "LGPL-2.1-or-later"
+links = "JSBSim"
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"
+cmake = "0.1"
