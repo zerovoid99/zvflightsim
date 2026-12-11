@@ -113,6 +113,9 @@ struct MetarJson {
 
 /// Nearest station with a decodable report (blocking; worker thread only).
 fn fetch_nearest(lat: f64, lon: f64) -> Result<(Metar, f64), String> {
+    if !(lat.is_finite() && lon.is_finite()) {
+        return Err("aircraft position unknown".into());
+    }
     let url = format!(
         "https://aviationweather.gov/api/data/metar?bbox={:.3},{:.3},{:.3},{:.3}&format=json",
         lat - SEARCH_DEG,
@@ -184,7 +187,9 @@ fn update_weather(
     let now = time.elapsed_secs_f64();
     let due = weather.last_request.is_none_or(|t| now - t > REFRESH_S) || keys.just_pressed(KeyCode::F9);
     let Ok(pos) = aircraft.single() else { return };
-    if !due {
+    // The aircraft sits at the Earth's centre until its first sync; a
+    // request from there would ask for NaN coordinates.
+    if !due || pos.0.length() < 6.0e6 {
         return;
     }
     weather.last_request = Some(now);

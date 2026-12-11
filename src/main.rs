@@ -1,5 +1,8 @@
 // Bevy system queries routinely exceed clippy's type-complexity threshold.
 #![allow(clippy::type_complexity)]
+// Release builds on Windows are GUI apps (no console window); logs still go
+// to stderr when started from a terminal on other platforms.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod aircraft;
 mod airports;

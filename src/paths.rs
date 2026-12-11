@@ -2,12 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
-/// The `assets` directory: `$ZV_DATA_DIR`, next to the executable, the
-/// working directory, or the source tree, whichever exists first.
+/// The `assets` directory, first match of: `$ZV_DATA_DIR`; next to the
+/// executable (Windows/Linux archives); `../Resources/assets` (macOS app
+/// bundle); `../share/zvflightsim/assets` (Linux FHS install); the working
+/// directory; the source tree.
 pub fn assets_dir() -> PathBuf {
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
     let candidates = [
         std::env::var_os("ZV_DATA_DIR").map(PathBuf::from),
-        std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("assets"))),
+        exe_dir.as_ref().map(|d| d.join("assets")),
+        exe_dir.as_ref().map(|d| d.join("../Resources/assets")),
+        exe_dir.as_ref().map(|d| d.join("../share/zvflightsim/assets")),
         Some(PathBuf::from("assets")),
         Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")),
     ];

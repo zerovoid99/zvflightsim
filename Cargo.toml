@@ -6,6 +6,7 @@ resolver = "3"
 name = "zvflightsim"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Cross-platform flight simulator: Bevy, JSBSim, real-world terrain and weather"
 license = "MIT OR Apache-2.0"
 
@@ -28,3 +29,9 @@ opt-level = 3
 
 [profile.dev]
 opt-level = 1
+
+# Distribution builds: whole-program optimisation, no debug symbols.
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"

@@ -73,6 +73,31 @@ documented gamepad layout on first run.
 Keyboard and devices combine: stick axes add up, levers (throttle/mixture)
 follow the hardware only when it moves.
 
+## Packaging and releases
+
+```sh
+python3 tools/package.py              # host platform, into dist/
+python3 tools/package.py --universal  # macOS: one app for Apple silicon + Intel
+```
+
+| Platform | Output | Contents |
+|---|---|---|
+| macOS | `ZV-Flight-Sim-<ver>-macos-universal.zip` and `.dmg` | `ZV Flight Sim.app` (assets in `Contents/Resources`) |
+| Windows | `zvflightsim-<ver>-windows-x64.zip` | `zvflightsim.exe` + `assets/` |
+| Linux | `zvflightsim-<ver>-linux-x64.tar.gz` | `zvflightsim` + `assets/` + `.desktop` file |
+
+Every package includes the licences, JSBSim's LGPL text and `THIRD_PARTY.md`,
+which lists every crate compiled in.
+
+macOS apps are signed ad hoc by default. Set `MACOS_SIGN_IDENTITY` to a
+Developer ID certificate to sign properly. Without that, and without
+notarization, Gatekeeper asks users to allow the app the first time
+(right-click, then Open).
+
+CI (`.github/workflows/ci.yml`) runs clippy and the tests on Linux, Windows
+and macOS. Pushing a tag such as `v0.1.0` runs `release.yml`, which builds
+all three packages and attaches them to a draft GitHub release.
+
 ## World data
 
 Terrain streams at runtime as a Web-Mercator quadtree (zoom 2–15) refined
