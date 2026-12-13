@@ -87,6 +87,9 @@ pub struct AircraftDef {
     #[serde(default)]
     pub eye_offset: [f32; 3],
     pub panel: Option<PanelDef>,
+    /// Retractable landing gear: the HUD shows a gear tile only for these.
+    #[serde(default)]
+    pub retractable_gear: bool,
 }
 
 impl AircraftDef {

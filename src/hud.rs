@@ -9,6 +9,7 @@ use bevy::text::LetterSpacing;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
 use bevy::ui_widgets::Activate;
 
+use crate::aircraft::AircraftDef;
 use crate::airports::StartLocation;
 use crate::camera::CameraMode;
 use crate::input::PilotControls;
@@ -216,17 +217,19 @@ fn build_hud(
     icons: Res<HudIcons>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     parts: Query<Entity, With<HudPart>>,
-    mut built: Local<Option<Layout>>,
+    def: Option<Res<AircraftDef>>,
+    mut built: Local<Option<(Layout, bool)>>,
 ) {
     let Ok(window) = windows.single() else { return };
     if window.height() < 1.0 || window.width() < 1.0 {
         return;
     }
     let layout = Layout::for_window(window.width(), window.height());
-    if *built == Some(layout) {
+    let gear = def.is_some_and(|d| d.retractable_gear);
+    if *built == Some((layout, gear)) {
         return;
     }
-    *built = Some(layout);
+    *built = Some((layout, gear));
     for e in &parts {
         commands.entity(e).despawn();
     }
@@ -251,7 +254,7 @@ fn build_hud(
         .with_children(|root| {
             data_card(root, k);
             throttle(root, k);
-            switches(root, k);
+            switches(root, k, gear);
             weather_box(root, k);
             rudder(root, k);
             data_bar(root, k);
@@ -452,7 +455,7 @@ fn switch(col: &mut ChildSpawnerCommands, k: &Kit, action: HudAction, title: &st
 }
 
 /// Aircraft switches down the right edge.
-fn switches(root: &mut ChildSpawnerCommands, k: &Kit) {
+fn switches(root: &mut ChildSpawnerCommands, k: &Kit, gear: bool) {
     root.spawn(Node {
         position_type: PositionType::Absolute,
         right: k.u(1.6),
@@ -464,27 +467,30 @@ fn switches(root: &mut ChildSpawnerCommands, k: &Kit) {
     .with_children(|col| {
         switch(col, k, HudAction::Caution, "MASTER CAUTION", Some(Readout::CautionText));
         switch(col, k, HudAction::Flaps, "FLAPS", Some(Readout::FlapsValue));
-        // Fixed gear: a status tile with three green lights.
-        col.spawn(glass(tile(k, 12.5, 6.0))).with_children(|b| {
-            b.spawn(label(k, "GEAR", 1.6, INK));
-            b.spawn(Node {
-                column_gap: k.u(0.6),
-                ..default()
-            })
-            .with_children(|dots| {
-                for _ in 0..3 {
-                    dots.spawn((
-                        Node {
-                            width: k.u(0.9),
-                            height: k.u(0.9),
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(GOOD),
-                    ));
-                }
+        // Retractable gear only; position lights are not wired to the
+        // flight model yet, so they show down and locked.
+        if gear {
+            col.spawn(glass(tile(k, 12.5, 6.0))).with_children(|b| {
+                b.spawn(label(k, "GEAR", 1.6, INK));
+                b.spawn(Node {
+                    column_gap: k.u(0.6),
+                    ..default()
+                })
+                .with_children(|dots| {
+                    for _ in 0..3 {
+                        dots.spawn((
+                            Node {
+                                width: k.u(0.9),
+                                height: k.u(0.9),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(GOOD),
+                        ));
+                    }
+                });
             });
-        });
+        }
         switch(col, k, HudAction::ParkingBrake, "PARKING BRAKE", None);
         switch(col, k, HudAction::Instruments, "INSTRUMENTS", None);
     });
