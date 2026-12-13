@@ -35,6 +35,11 @@ const ROOT_ZOOM: u8 = 2;
 const EVICT_AFTER_S: f64 = 15.0;
 const TILE_BUDGET: usize = 700;
 const RETRY_AFTER_S: f64 = 10.0;
+/// Frames a new tile waits before it may replace what is on screen. Its
+/// mesh, texture and material reach the GPU asynchronously; shown at once,
+/// it would leave a hole for a frame or two while its parent is already
+/// hidden, and the ground would flash while tiles stream in.
+const SHOW_AFTER_FRAMES: u32 = 4;
 
 /// Shared, thread-safe access to terrain data for the flight model and
 /// terrain workers.
@@ -98,6 +103,8 @@ impl Workers {
 struct Loaded {
     entity: Entity,
     last_drawn: f64,
+    /// First frame on which the tile may be drawn.
+    ready_frame: u32,
 }
 
 #[derive(Resource)]
@@ -113,6 +120,8 @@ struct TerrainState {
 #[derive(Resource, Default)]
 pub struct TerrainStatus {
     pub loaded: usize,
+    /// Tiles on screen this frame.
+    pub drawn: usize,
     pub pending: usize,
     pub error: Option<String>,
     pub attribution: String,
@@ -174,6 +183,7 @@ fn receive_tiles(
     mut materials: ResMut<Assets<TerrainMaterial>>,
     detail: Res<DetailTexture>,
     time: Res<Time>,
+    frame: Res<bevy::diagnostic::FrameCount>,
 ) {
     // Cap uploads per frame to avoid hitches.
     for _ in 0..12 {
@@ -206,7 +216,8 @@ fn receive_tiles(
                         Visibility::Hidden,
                     ))
                     .id();
-                state.loaded.insert(t.id, Loaded { entity, last_drawn: time.elapsed_secs_f64() });
+                let ready_frame = frame.0.wrapping_add(SHOW_AFTER_FRAMES);
+                state.loaded.insert(t.id, Loaded { entity, last_drawn: time.elapsed_secs_f64(), ready_frame });
             }
             Err((id, err)) => {
                 state.pending.remove(&id);
@@ -253,8 +264,15 @@ fn request_priority(id: TileId, camera: DVec3) -> (u64, u8) {
 /// a split tile is never drawn, so it gets evicted; if its parent then fell
 /// back to drawing itself, the detail below would collapse for a frame and
 /// flicker on every eviction.
-fn select(id: TileId, camera: DVec3, cfg: &TerrainConfig, loaded: &HashMap<TileId, Loaded>, out: &mut Selection) -> bool {
-    let here = loaded.contains_key(&id);
+fn select(
+    id: TileId,
+    camera: DVec3,
+    cfg: &TerrainConfig,
+    loaded: &HashMap<TileId, Loaded>,
+    frame: u32,
+    out: &mut Selection,
+) -> bool {
+    let here = loaded.get(&id).is_some_and(|t| t.ready_frame <= frame);
     if !should_split(id, camera, cfg) {
         if here {
             out.draw.push(id);
@@ -271,7 +289,7 @@ fn select(id: TileId, camera: DVec3, cfg: &TerrainConfig, loaded: &HashMap<TileI
     let start = out.draw.len();
     let mut covered = true;
     for c in id.children() {
-        covered &= select(c, camera, cfg, loaded, out);
+        covered &= select(c, camera, cfg, loaded, frame, out);
     }
     if covered {
         // Needed neither for drawing nor as a fallback: not requested.
@@ -305,6 +323,7 @@ fn update_lod(
     data: Res<TerrainData>,
     origin: Res<RenderOrigin>,
     time: Res<Time>,
+    frame: Res<bevy::diagnostic::FrameCount>,
     mut vis: Query<&mut Visibility>,
     mut status: ResMut<TerrainStatus>,
 ) {
@@ -315,7 +334,7 @@ fn update_lod(
     let n = TileId::count(ROOT_ZOOM);
     for y in 0..n {
         for x in 0..n {
-            select(TileId::new(ROOT_ZOOM, x, y), camera, cfg, &state.loaded, &mut sel);
+            select(TileId::new(ROOT_ZOOM, x, y), camera, cfg, &state.loaded, frame.0, &mut sel);
         }
     }
     let Selection { draw, mut want, keep } = sel;
@@ -328,7 +347,10 @@ fn update_lod(
     // Request what the camera needs most first: tiles around it at every
     // level, before far-away tiles of the same coarse level.
     let max_in_flight = cfg.workers.max(1) * 3;
-    want.retain(|id| !state.pending.contains(id) && state.failed.get(id).is_none_or(|t| now > *t));
+    // Loaded tiles still waiting to be shown are not requested again.
+    want.retain(|id| {
+        !state.pending.contains(id) && !state.loaded.contains_key(id) && state.failed.get(id).is_none_or(|t| now > *t)
+    });
     let mut seen = HashSet::new();
     want.retain(|id| seen.insert(*id));
     want.sort_by_cached_key(|id| request_priority(*id, camera));
@@ -370,6 +392,7 @@ fn update_lod(
     }
 
     status.loaded = state.loaded.len();
+    status.drawn = draw.len();
     status.pending = state.pending.len();
     status.error = state.last_error.clone();
 }
@@ -409,10 +432,10 @@ mod tests {
         let parent = TileId::containing(-6.27, 106.89, cfg.max_zoom - 1);
         let mut loaded = HashMap::new();
         for c in parent.children() {
-            loaded.insert(c, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0 });
+            loaded.insert(c, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0, ready_frame: 0 });
         }
         let mut sel = Selection::default();
-        select(parent, cam, &cfg, &loaded, &mut sel);
+        select(parent, cam, &cfg, &loaded, 0, &mut sel);
         assert_eq!(sel.draw.len(), 4, "the children are drawn");
         assert!(sel.want.is_empty(), "evicted parent must not be reloaded: {:?}", sel.want);
     }
@@ -423,9 +446,9 @@ mod tests {
         let cam = Geodetic::from_degrees(-6.27, 106.89, 100.0).to_ecef();
         let mut loaded = HashMap::new();
         let root = TileId::containing(-6.27, 106.89, ROOT_ZOOM);
-        loaded.insert(root, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0 });
+        loaded.insert(root, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0, ready_frame: 0 });
         let mut sel = Selection::default();
-        select(root, cam, &cfg, &loaded, &mut sel);
+        select(root, cam, &cfg, &loaded, 0, &mut sel);
         assert_eq!(sel.draw, vec![root], "only the loaded root can be drawn");
         for c in root.children() {
             assert!(sel.want.contains(&c), "requests its children: {c:?}");
@@ -435,7 +458,7 @@ mod tests {
 
     fn mark_loaded(loaded: &mut HashMap<TileId, Loaded>, ids: impl IntoIterator<Item = TileId>) {
         for id in ids {
-            loaded.insert(id, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0 });
+            loaded.insert(id, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0, ready_frame: 0 });
         }
     }
 
@@ -452,7 +475,7 @@ mod tests {
         mark_loaded(&mut loaded, [p]);
         mark_loaded(&mut loaded, p.children().iter().flat_map(|c| c.children()));
         let mut sel = Selection::default();
-        assert!(select(p, cam, &cfg, &loaded, &mut sel));
+        assert!(select(p, cam, &cfg, &loaded, 0, &mut sel));
         assert_eq!(sel.draw.len(), 16, "grandchildren drawn: {:?}", sel.draw);
         assert!(!sel.draw.contains(&p));
         assert_eq!(sel.keep, vec![p], "the split parent stays loaded");
@@ -470,8 +493,27 @@ mod tests {
         // Only 15 of the 16 grandchildren: P is drawn instead, no holes.
         mark_loaded(&mut loaded, p.children().iter().flat_map(|c| c.children()).skip(1));
         let mut sel = Selection::default();
-        assert!(select(p, cam, &cfg, &loaded, &mut sel));
+        assert!(select(p, cam, &cfg, &loaded, 0, &mut sel));
         assert_eq!(sel.draw, vec![p]);
         assert_eq!(sel.want.len(), 2, "the missing grandchild and its parent: {:?}", sel.want);
+    }
+
+    #[test]
+    fn new_tiles_wait_before_replacing_their_parent() {
+        let cfg = TerrainConfig::default();
+        let p = TileId::containing(-6.27, 106.89, cfg.max_zoom - 2);
+        let (lat, lon) = p.lat_lon_at(0.5, 0.5);
+        let cam = Geodetic::from_degrees(lat, lon, 100.0).to_ecef();
+        let mut loaded = HashMap::new();
+        mark_loaded(&mut loaded, [p]);
+        for c in p.children().iter().flat_map(|c| c.children()) {
+            loaded.insert(c, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0, ready_frame: 10 });
+        }
+        let mut sel = Selection::default();
+        select(p, cam, &cfg, &loaded, 9, &mut sel);
+        assert_eq!(sel.draw, vec![p], "uploading tiles must not leave holes");
+        let mut sel = Selection::default();
+        select(p, cam, &cfg, &loaded, 10, &mut sel);
+        assert_eq!(sel.draw.len(), 16);
     }
 }
