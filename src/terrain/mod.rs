@@ -226,6 +226,17 @@ fn should_split(id: TileId, camera: DVec3, cfg: &TerrainConfig) -> bool {
     distance < cfg.lod_factor * edge
 }
 
+/// Load order key, smaller first: distance from the camera to the tile in
+/// units of the tile's own size (0 for tiles around the camera), then
+/// coarse before fine so a fallback exists while detail streams in.
+fn request_priority(id: TileId, camera: DVec3) -> (u64, u8) {
+    let (lat, lon) = id.lat_lon_at(0.5, 0.5);
+    let center = Geodetic::from_degrees(lat, lon, 0.0).to_ecef();
+    let edge = id.edge_m().max(1.0);
+    let gap = ((camera - center).length() - edge * 0.75).max(0.0);
+    ((gap / edge * 100.0) as u64, id.z)
+}
+
 /// Picks what to draw: desired leaves where loaded, otherwise the nearest
 /// loaded ancestor (so there are no holes while children stream in).
 fn select(
@@ -281,15 +292,13 @@ fn update_lod(
         }
     }
 
-    // Request: coarse first, then nearest.
+    // Request what the camera needs most first: tiles around it at every
+    // level, before far-away tiles of the same coarse level.
     let max_in_flight = cfg.workers.max(1) * 3;
     want.retain(|id| !state.pending.contains(id) && state.failed.get(id).is_none_or(|t| now > *t));
-    want.sort_by_cached_key(|id| {
-        let (lat, lon) = id.lat_lon_at(0.5, 0.5);
-        let d = (Geodetic::from_degrees(lat, lon, 0.0).to_ecef() - camera).length();
-        (id.z, d as u64)
-    });
-    want.dedup();
+    let mut seen = HashSet::new();
+    want.retain(|id| seen.insert(*id));
+    want.sort_by_cached_key(|id| request_priority(*id, camera));
     for id in want {
         if state.pending.len() >= max_in_flight {
             break;
@@ -345,6 +354,19 @@ mod tests {
         let far = TileId::containing(40.0, -100.0, 8);
         assert!(!should_split(far, cam, &cfg));
         assert!(!should_split(TileId::containing(-6.27, 106.89, cfg.max_zoom), cam, &cfg));
+    }
+
+    #[test]
+    fn nearby_detail_loads_before_far_coarse_tiles() {
+        let cfg = TerrainConfig::default();
+        let cam = Geodetic::from_degrees(-6.27, 106.89, 100.0).to_ecef();
+        let under = TileId::containing(-6.27, 106.89, cfg.max_zoom);
+        let far_coarse = TileId::containing(40.0, -100.0, ROOT_ZOOM + 1);
+        let neighbour = TileId::new(under.z, under.x + 3, under.y);
+        let under_coarse = under.ancestor(ROOT_ZOOM + 1);
+        assert!(request_priority(under, cam) < request_priority(far_coarse, cam));
+        assert!(request_priority(under, cam) < request_priority(neighbour, cam));
+        assert!(request_priority(under_coarse, cam) < request_priority(under, cam), "coarse fallback first");
     }
 
     #[test]
