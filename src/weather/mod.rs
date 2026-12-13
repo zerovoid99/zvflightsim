@@ -117,6 +117,11 @@ impl Weather {
         }
     }
 
+    /// Fetches the nearest report again on the next frame (live mode).
+    pub fn refresh(&mut self) {
+        self.last_request = None;
+    }
+
     pub fn is_live(&self) -> bool {
         matches!(self.mode, Mode::Live)
     }

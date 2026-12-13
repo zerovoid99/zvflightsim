@@ -21,6 +21,7 @@ mod paths;
 mod sim;
 mod startup;
 mod terrain;
+mod ui_kit;
 mod weather;
 mod world;
 
@@ -91,6 +92,7 @@ fn main() {
             camera::CameraPlugin,
             hud::HudPlugin,
             instruments::InstrumentsPlugin,
+            ui_kit::UiKitPlugin,
             menu::MenuPlugin,
             startup::StartupPlugin,
         ))

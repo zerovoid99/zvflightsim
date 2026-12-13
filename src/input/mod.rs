@@ -92,7 +92,7 @@ fn clear_frame(mut frame: ResMut<InputFrame>) {
     *frame = InputFrame::default();
 }
 
-fn next_detent(current: f64, steps: i32) -> f64 {
+pub fn next_detent(current: f64, steps: i32) -> f64 {
     let idx = FLAP_DETENTS
         .iter()
         .position(|d| (d - current).abs() < 1e-3)

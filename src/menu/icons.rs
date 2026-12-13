@@ -108,3 +108,63 @@ pub fn quit() -> Image {
     c.line(v(168.0, 88.0), v(88.0, 168.0), 14.0, INK);
     c.into_image()
 }
+
+/// Three bars: back to the main menu.
+pub fn menu_bars() -> Image {
+    let mut c = blank();
+    for y in [76.0, 128.0, 180.0] {
+        c.line(v(56.0, y), v(200.0, y), 20.0, INK);
+    }
+    c.into_image()
+}
+
+/// Video camera: change view.
+pub fn camera() -> Image {
+    let mut c = blank();
+    outline(&mut c, &[v(36.0, 80.0), v(168.0, 80.0), v(168.0, 176.0), v(36.0, 176.0)], 14.0, INK);
+    c.triangle([v(176.0, 128.0), v(226.0, 92.0), v(226.0, 164.0)], INK);
+    c.fill_circle(v(78.0, 128.0), 14.0, INK);
+    c.into_image()
+}
+
+/// Dial with a needle: instrument panel.
+pub fn gauge() -> Image {
+    let mut c = blank();
+    let o = v(128.0, 140.0);
+    c.arc_band(o, 86.0, 100.0, -120.0, 120.0, INK);
+    for a in [-90.0, -45.0, 0.0, 45.0, 90.0] {
+        c.tick(o, a, 62.0, 78.0, 10.0, SOFT);
+    }
+    c.line(o, o + crate::instruments::canvas::polar(Vec2::ZERO, 40.0, 70.0), 14.0, INK);
+    c.fill_circle(o, 16.0, INK);
+    c.into_image()
+}
+
+/// Two bars: pause.
+pub fn pause() -> Image {
+    let mut c = blank();
+    c.fill_rect(v(70.0, 60.0), v(110.0, 196.0), INK);
+    c.fill_rect(v(146.0, 60.0), v(186.0, 196.0), INK);
+    c.into_image()
+}
+
+/// Open circle with an arrow head: reset the flight.
+pub fn reset() -> Image {
+    let mut c = blank();
+    let o = v(128.0, 132.0);
+    c.arc_band(o, 72.0, 88.0, 40.0, 330.0, INK);
+    let tip = crate::instruments::canvas::polar(o, 330.0, 80.0);
+    c.triangle([tip + v(-30.0, -24.0), tip + v(34.0, -30.0), tip + v(10.0, 34.0)], INK);
+    c.into_image()
+}
+
+/// Question mark in a ring: key help.
+pub fn help() -> Image {
+    let mut c = blank();
+    let o = v(128.0, 128.0);
+    c.ring(o, 104.0, 116.0, INK);
+    c.arc_band(v(128.0, 104.0), 26.0, 42.0, 270.0, 150.0, INK);
+    c.line(v(142.0, 138.0), v(128.0, 158.0), 16.0, INK);
+    c.fill_circle(v(128.0, 190.0), 11.0, INK);
+    c.into_image()
+}

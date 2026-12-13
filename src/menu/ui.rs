@@ -2,11 +2,10 @@
 //! keeps its proportions at any window size.
 
 use bevy::input_focus::AutoFocus;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LetterSpacing, TextCursorStyle};
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Button, TextInput};
+use bevy::ui_widgets::TextInput;
 
 use super::{Action, Draft, MenuState, Panel, icons};
 use crate::airports::{Airports, StartLocation};
@@ -14,25 +13,14 @@ use crate::audio::AudioState;
 use crate::camera::{CameraMode, HeadLook};
 use crate::instruments::PanelPrefs;
 use crate::terrain::TerrainStatus;
-
-const ACCENT: Color = Color::srgb(1.0, 0.62, 0.20);
-const ACCENT_DEEP: Color = Color::srgb(0.86, 0.36, 0.08);
-const SELECTED: Color = Color::srgb(0.90, 0.48, 0.12);
-const INK: Color = Color::WHITE;
-const INK_SOFT: Color = Color::srgba(1.0, 1.0, 1.0, 0.68);
-const INK_FAINT: Color = Color::srgba(1.0, 1.0, 1.0, 0.38);
-const GLASS: Color = Color::srgba(0.04, 0.06, 0.09, 0.94);
-const LINE: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
+use crate::ui_kit::{ACCENT, ACCENT_DEEP, GLASS, INK, INK_FAINT, INK_SOFT, LINE, Look, Selected, UiFonts, Weight, set_selected};
 
 /// Most airports listed for a search.
 const RESULTS: usize = 6;
 
 #[derive(Resource)]
 pub struct MenuAssets {
-    regular: Handle<Font>,
-    medium: Handle<Font>,
-    semibold: Handle<Font>,
-    display: Handle<Font>,
+    fonts: UiFonts,
     resume: Handle<Image>,
     new_flight: Handle<Image>,
     saved: Handle<Image>,
@@ -43,16 +31,10 @@ pub struct MenuAssets {
 
 impl FromWorld for MenuAssets {
     fn from_world(world: &mut World) -> Self {
-        let server = world.resource::<AssetServer>();
-        let font = |name: &str| server.load(format!("fonts/BarlowCondensed-{name}.ttf"));
-        let (regular, medium, semibold, display) =
-            (font("Regular"), font("Medium"), font("SemiBold"), font("ExtraBoldItalic"));
+        let fonts = UiFonts::from_world(world);
         let mut images = world.resource_mut::<Assets<Image>>();
         Self {
-            regular,
-            medium,
-            semibold,
-            display,
+            fonts,
             resume: images.add(icons::resume()),
             new_flight: images.add(icons::new_flight()),
             saved: images.add(icons::saved_flight()),
@@ -63,36 +45,13 @@ impl FromWorld for MenuAssets {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Weight {
-    Regular,
-    Medium,
-    SemiBold,
-    Display,
-}
-
 impl MenuAssets {
     fn text(&self, s: impl Into<String>, weight: Weight, size_vh: f32, color: Color) -> impl Bundle {
-        let font = match weight {
-            Weight::Regular => &self.regular,
-            Weight::Medium => &self.medium,
-            Weight::SemiBold => &self.semibold,
-            Weight::Display => &self.display,
-        };
-        (
-            Text::new(s),
-            TextFont {
-                font: font.clone().into(),
-                font_size: FontSize::Vh(size_vh),
-                ..default()
-            },
-            TextColor(color),
-        )
+        self.fonts.text(s, weight, size_vh, color)
     }
 
-    /// Small spaced capitals used for section labels.
     fn caption(&self, s: &str) -> impl Bundle {
-        (self.text(s, Weight::SemiBold, 1.6, ACCENT), LetterSpacing::Px(2.5))
+        self.fonts.caption(s)
     }
 }
 
@@ -121,29 +80,8 @@ pub struct ResultsList;
 #[derive(Component)]
 pub struct RunwayRow;
 
-/// The button shows the current choice.
-#[derive(Component)]
-pub struct Selected;
-
-/// How a button reacts to hover and selection.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub enum Look {
-    Card,
-    Chip,
-    Accent,
-    Ghost,
-}
-
 fn button(action: Action, look: Look, node: Node) -> impl Bundle {
-    (
-        Button,
-        Hovered::default(),
-        action,
-        look,
-        node,
-        BackgroundColor(Color::NONE),
-        BorderColor::all(LINE),
-    )
+    (action, crate::ui_kit::button(look, node))
 }
 
 pub fn spawn_menu(mut commands: Commands, assets: Res<MenuAssets>, menu: Res<MenuState>, start: Res<StartLocation>) {
@@ -640,11 +578,7 @@ fn new_flight_page(l: &mut ChildSpawnerCommands, a: &MenuAssets) {
                     ..default()
                 },
                 TextLayout::no_wrap(),
-                TextFont {
-                    font: a.medium.clone().into(),
-                    font_size: FontSize::Vh(2.6),
-                    ..default()
-                },
+                a.fonts.font(Weight::Medium, 2.6),
                 TextColor(INK),
                 TextCursorStyle::default(),
                 AutoFocus,
@@ -924,47 +858,7 @@ pub fn mark_selected(
             Action::Fov(d) => (look.fov_deg - *d as f32).abs() < 0.5,
             _ => false,
         };
-        if now != was {
-            if now {
-                commands.entity(e).insert(Selected);
-            } else {
-                commands.entity(e).remove::<Selected>();
-            }
-        }
-    }
-}
-
-pub fn style_buttons(
-    mut buttons: Query<(
-        &Look,
-        &Hovered,
-        Has<Selected>,
-        Has<InteractionDisabled>,
-        &mut BackgroundColor,
-        &mut BorderColor,
-    )>,
-) {
-    for (look, hovered, selected, disabled, mut bg, mut border) in &mut buttons {
-        let hot = hovered.get() && !disabled;
-        let (b, e) = match look {
-            Look::Card if disabled => (Color::NONE, Color::srgba(1.0, 1.0, 1.0, 0.07)),
-            Look::Card if hot => (Color::srgba(1.0, 1.0, 1.0, 0.06), ACCENT),
-            Look::Card => (Color::NONE, LINE),
-            Look::Chip if selected => (SELECTED, ACCENT),
-            Look::Chip if hot => (Color::srgba(1.0, 1.0, 1.0, 0.14), Color::srgba(1.0, 1.0, 1.0, 0.3)),
-            Look::Chip => (Color::srgba(1.0, 1.0, 1.0, 0.05), LINE),
-            Look::Accent if hot => (ACCENT, ACCENT),
-            Look::Accent => (SELECTED, SELECTED),
-            Look::Ghost if hot => (Color::srgba(1.0, 1.0, 1.0, 0.14), Color::srgba(1.0, 1.0, 1.0, 0.45)),
-            Look::Ghost => (Color::srgba(0.0, 0.0, 0.0, 0.2), Color::srgba(1.0, 1.0, 1.0, 0.25)),
-        };
-        if bg.0 != b {
-            bg.0 = b;
-        }
-        let want = BorderColor::all(e);
-        if *border != want {
-            *border = want;
-        }
+        set_selected(&mut commands, e, was, now);
     }
 }
 

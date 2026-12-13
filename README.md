@@ -65,6 +65,24 @@ Environment options:
 | Space | pause |
 | Esc | main menu |
 | R | reset to runway |
+| F1 | key help |
+
+### Flight HUD
+
+The view is framed by the flight HUD:
+
+- **Top left:** height above ground, heading and the start runway.
+- **Left:** a throttle lever you can click or drag.
+- **Right:** switches for master caution (stall, overspeed, low fuel; click
+  to acknowledge), flaps (click for the next notch, back up from full),
+  parking brake and the instrument panel, plus a weather box (click to fetch
+  the report again).
+- **Bottom:** a bar with wind, speeds, altitude, vertical speed, fuel and
+  flight time.
+- **Bottom corners:** buttons for menu, camera, instruments, help, pause and
+  reset.
+
+Every button has a key from the table above.
 
 ## Joystick, HOTAS, yoke, pedals
 

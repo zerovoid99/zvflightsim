@@ -105,6 +105,8 @@ pub struct AircraftState {
     pub turn_rate: f64,
     /// Lateral load factor in g (positive = pushed to the right).
     pub lateral_load: f64,
+    /// Fuel on board, pounds (0 if the model does not report it).
+    pub fuel_lbs: f64,
     pub surfaces: Surfaces,
 }
 

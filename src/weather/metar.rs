@@ -184,36 +184,6 @@ impl Metar {
             0
         }
     }
-
-    /// Short human-readable summary for the HUD.
-    pub fn summary(&self) -> String {
-        let wind = match (self.wind_from_deg, self.wind_kt) {
-            (_, k) if k < 1.0 => "calm".to_string(),
-            (Some(d), k) => format!("{d:03.0}/{k:.0}kt"),
-            (None, k) => format!("VRB/{k:.0}kt"),
-        } + &self.gust_kt.map(|g| format!(" G{g:.0}")).unwrap_or_default();
-        let vis = if self.visibility_m >= 10_000.0 { "10km+".to_string() } else { format!("{:.0}m", self.visibility_m) };
-        let clouds = if self.clouds.is_empty() {
-            "clear".to_string()
-        } else {
-            self.clouds
-                .iter()
-                .map(|c| {
-                    let k = match c.cover {
-                        Cover::Few => "FEW",
-                        Cover::Scattered => "SCT",
-                        Cover::Broken => "BKN",
-                        Cover::Overcast => "OVC",
-                    };
-                    format!("{k}{:.0}", c.base_agl / 0.3048)
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let temp = self.temperature_c.map(|t| format!(" {t:.0}C")).unwrap_or_default();
-        let qnh = self.qnh_hpa.map(|q| format!(" QNH {q:.0}")).unwrap_or_default();
-        format!("wind {wind}  vis {vis}  {clouds}{temp}{qnh}")
-    }
 }
 
 fn parse_wind(t: &str) -> Option<(Option<f32>, f32, Option<f32>)> {

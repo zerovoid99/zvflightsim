@@ -35,11 +35,13 @@ const REQUIRED_OUTPUTS: &[&str] = &[
 ];
 
 const RPM: &str = "propulsion/engine/engine-rpm";
+const FUEL: &str = "propulsion/total-fuel-lbs";
 
 pub struct JsbsimModel {
     fdm: FdmExec,
     eyepoint: DVec3,
     has_rpm: bool,
+    has_fuel: bool,
 }
 
 impl JsbsimModel {
@@ -59,7 +61,8 @@ impl JsbsimModel {
         if !has_rpm {
             bevy::log::warn!("{RPM} not found; RPM will read 0");
         }
-        Ok(Self { fdm, eyepoint, has_rpm })
+        let has_fuel = fdm.has_property(FUEL);
+        Ok(Self { fdm, eyepoint, has_rpm, has_fuel })
     }
 
     /// Eye position relative to the CG. Structural frame: x aft, y right,
@@ -153,6 +156,7 @@ impl FlightModel for JsbsimModel {
             pressure_altitude: f.get("atmosphere/pressure-altitude") * FT_TO_M,
             turn_rate: f.get("velocities/psidot-rad_sec"),
             lateral_load: f.get("accelerations/Ny"),
+            fuel_lbs: if self.has_fuel { f.get(FUEL) } else { 0.0 },
             surfaces: Surfaces {
                 aileron_left: f.get("fcs/left-aileron-pos-rad"),
                 aileron_right: f.get("fcs/right-aileron-pos-rad"),

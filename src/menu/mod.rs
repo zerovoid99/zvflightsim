@@ -3,7 +3,7 @@
 //! runway, start and weather; Resume continues the flight behind the menu
 //! or the one saved when the sim was last closed.
 
-mod icons;
+pub mod icons;
 mod ui;
 
 use std::path::PathBuf;
@@ -177,7 +177,7 @@ impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         // ZV_MENU=off goes straight into the flight (handy for scripts).
         let skip = std::env::var("ZV_MENU").as_deref() == Ok("off");
-        app.insert_state(if skip { Screen::Flying } else { Screen::Menu })
+        app.add_message::<OpenMenu>().insert_state(if skip { Screen::Flying } else { Screen::Menu })
             .insert_resource(MenuState { in_flight: skip, last: LastFlight::load(), ..default() })
             .init_resource::<Draft>()
             .init_resource::<Actions>()
@@ -196,7 +196,6 @@ impl Plugin for MenuPlugin {
                     ui::search,
                     ui::runway_row,
                     ui::mark_selected,
-                    ui::style_buttons,
                     ui::loading_text,
                 )
                     .chain()
@@ -388,13 +387,18 @@ fn wait_for_scenery(
     }
 }
 
+/// Asks to leave the flight for the main menu, like the Esc key.
+#[derive(Message)]
+pub struct OpenMenu;
+
 fn open_menu(
     keys: Res<ButtonInput<KeyCode>>,
+    mut requests: MessageReader<OpenMenu>,
     mut menu: ResMut<MenuState>,
     flight: Flight,
     mut next: ResMut<NextState<Screen>>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
+    if keys.just_pressed(KeyCode::Escape) | (requests.read().count() > 0) {
         menu.in_flight = true;
         menu.was_paused = flight.sim.paused;
         if let Some(last) = flight.snapshot() {
