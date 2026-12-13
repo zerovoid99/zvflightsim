@@ -17,6 +17,7 @@ mod instruments;
 mod noise;
 mod paths;
 mod sim;
+mod startup;
 mod terrain;
 mod weather;
 mod world;
@@ -52,6 +53,9 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "ZV Flight Sim".into(),
+                        // Shown by `startup::StartupPlugin` once the first
+                        // complete frame is ready.
+                        visible: false,
                         ..default()
                     }),
                     ..default()
@@ -85,6 +89,7 @@ fn main() {
             camera::CameraPlugin,
             hud::HudPlugin,
             instruments::InstrumentsPlugin,
+            startup::StartupPlugin,
         ))
         .add_systems(Startup, spawn_sun)
         .run();
