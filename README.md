@@ -109,11 +109,15 @@ data, so wheels touch the visible ground.
 | Data | Source | Licence |
 |---|---|---|
 | Elevation | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium PNG, AWS Open Data) | various open (SRTM, etc.), attribution required |
-| Imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services GmbH | CC BY 4.0 (later years are CC BY-NC-SA) |
+| Imagery | [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) (Esri, Maxar, Earthstar Geographics) | Esri terms of use: fine for development and personal use, a commercial release needs an ArcGIS licence or another provider |
 | Airports, runways | [OurAirports](https://ourairports.com/data/) | public domain |
 
 Sources are set in `terrain.toml` in the config directory (written on first
-run); any XYZ tile server works. Terrain around every runway within ~50 km
+run); any XYZ tile server works. The previous default, [Sentinel-2
+cloudless 2016](https://s2maps.eu) by EOX (CC BY 4.0, 10 m per pixel), is a
+freely licensed alternative: set `imagery_url` to
+`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg`
+and `imagery_max_zoom = 14`. Terrain around every runway within ~50 km
 is flattened to the runway elevation. Offline, the sim falls back to a
 built-in WIHH runway on a sea-level backdrop.
 

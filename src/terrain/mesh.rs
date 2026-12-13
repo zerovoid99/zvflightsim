@@ -39,8 +39,7 @@ pub fn height_at(dem: impl Fn(f64, f64) -> Option<f32>, airports: &AirportDb, la
 pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow::Result<TileData> {
     let dem_id = id.ancestor(src.cfg.dem_max_zoom);
     let dem = src.dem(dem_id)?;
-    let img_id = id.ancestor(src.cfg.imagery_max_zoom);
-    let image = src.imagery(img_id)?;
+    let (img_id, image) = imagery_for(src, id)?;
     let (iu0, iv0, isize) = id.sub_rect_in(img_id);
 
     let n = GRID + 1;
@@ -127,6 +126,22 @@ pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow:
 
     let (texture, texture_size, mip_levels) = mip_chain(image);
     Ok(TileData { id, center, positions, normals, uvs, indices, texture, texture_size, mip_levels })
+}
+
+/// Deepest imagery covering `id`. Providers lack their finest levels in
+/// some places (404); a few coarser levels are tried before giving up.
+fn imagery_for(src: &TileSource, id: TileId) -> anyhow::Result<(TileId, image::RgbaImage)> {
+    let finest = id.ancestor(src.cfg.imagery_max_zoom);
+    let mut img_id = finest;
+    loop {
+        match src.imagery(img_id) {
+            Ok(image) => return Ok((img_id, image)),
+            Err(e) if super::source::is_not_found(&e) && img_id.z > 0 && finest.z - img_id.z < 4 => {
+                img_id = img_id.ancestor(img_id.z - 1);
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Full mip chain, concatenated level 0 first.

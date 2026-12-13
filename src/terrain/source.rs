@@ -21,7 +21,7 @@ pub struct TerrainConfig {
     pub imagery_url: String,
     pub imagery_max_zoom: u8,
     pub imagery_attribution: String,
-    /// Deepest mesh level (z15 ≈ 1.2 km tiles at the equator).
+    /// Deepest mesh level (z17 ≈ 300 m tiles at the equator).
     pub max_zoom: u8,
     /// Split a tile when the camera is closer than `lod_factor` × its size.
     pub lod_factor: f64,
@@ -33,39 +33,68 @@ impl Default for TerrainConfig {
         Self {
             dem_url: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png".into(),
             dem_max_zoom: 12,
-            imagery_url: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg".into(),
-            imagery_max_zoom: 14,
-            imagery_attribution: "Imagery: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (CC BY 4.0), \
-                                  contains modified Copernicus Sentinel data 2016"
-                .into(),
-            max_zoom: 15,
+            imagery_url: IMAGERY_URL.into(),
+            imagery_max_zoom: 17,
+            imagery_attribution: IMAGERY_ATTRIBUTION.into(),
+            max_zoom: 17,
             lod_factor: 2.0,
             workers: 6,
         }
     }
 }
 
+/// Esri World Imagery: sub-metre to ~1 m per pixel over most land.
+const IMAGERY_URL: &str = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const IMAGERY_ATTRIBUTION: &str = "Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community";
+/// Imagery default of earlier versions (10 m per pixel), upgraded on load.
+const LEGACY_IMAGERY_URL: &str = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg";
+
 impl TerrainConfig {
+    /// A config still on the legacy imagery defaults moves to the current
+    /// ones; anything the user changed is kept. Returns whether it changed.
+    fn upgrade(&mut self) -> bool {
+        if self.imagery_url != LEGACY_IMAGERY_URL || self.imagery_max_zoom != 14 || self.max_zoom != 15 {
+            return false;
+        }
+        let d = Self::default();
+        self.imagery_url = d.imagery_url;
+        self.imagery_max_zoom = d.imagery_max_zoom;
+        self.imagery_attribution = d.imagery_attribution;
+        self.max_zoom = d.max_zoom;
+        true
+    }
+
     /// Loads `terrain.toml` from the config dir, writing defaults if absent.
     pub fn load() -> Self {
         let path = crate::paths::config_dir().join("terrain.toml");
         match std::fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
-                bevy::log::error!("invalid {}: {e}; using defaults", path.display());
-                Self::default()
-            }),
+            Ok(text) => {
+                let mut cfg: Self = toml::from_str(&text).unwrap_or_else(|e| {
+                    bevy::log::error!("invalid {}: {e}; using defaults", path.display());
+                    Self::default()
+                });
+                if cfg.upgrade() {
+                    bevy::log::info!("terrain: upgraded {} to the current imagery defaults", path.display());
+                    cfg.save(&path);
+                }
+                cfg
+            }
             Err(_) => {
                 let cfg = Self::default();
-                let header = "# Terrain sources. Delete this file to restore defaults.\n\
-                              # URLs use {z}/{x}/{y} placeholders (XYZ / Web Mercator).\n\
-                              # Check each provider's licence before distributing.\n\n";
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                let _ = std::fs::write(&path, format!("{header}{}", toml::to_string_pretty(&cfg).unwrap()));
+                cfg.save(&path);
                 cfg
             }
         }
+    }
+
+    fn save(&self, path: &Path) {
+        let header = "# Terrain sources. Delete this file to restore defaults.\n\
+                              # URLs use {z}/{x}/{y} placeholders (XYZ / Web Mercator).\n\
+                              # Check each provider's licence before distributing.\n\n";
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, format!("{header}{}", toml::to_string_pretty(self).unwrap()));
     }
 }
 
@@ -140,9 +169,11 @@ impl TileSource {
     }
 
     fn cache_path(&self, kind: Kind, id: TileId) -> PathBuf {
+        // Imagery is keyed by its URL so tiles from different providers
+        // never mix; the DEM keeps its plain folder.
         let sub = match kind {
-            Kind::Dem => "dem",
-            Kind::Imagery => "imagery",
+            Kind::Dem => "dem".to_string(),
+            Kind::Imagery => format!("imagery-{:08x}", fnv1a(&self.cfg.imagery_url) as u32),
         };
         self.cache_dir.join(sub).join(id.z.to_string()).join(id.x.to_string()).join(format!("{}.bin", id.y))
     }
@@ -187,6 +218,16 @@ impl TileSource {
     }
 }
 
+/// Whether a tile request failed because the server has no such tile.
+pub fn is_not_found(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| matches!(c.downcast_ref::<ureq::Error>(), Some(ureq::Error::StatusCode(404))))
+}
+
+/// FNV-1a: a stable hash (std's hasher may change between releases).
+fn fnv1a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
 /// Write via a temp file so a crash never leaves a truncated cache entry.
 fn write_atomic(path: &Path, data: &[u8]) {
     if let Some(dir) = path.parent() {
@@ -226,7 +267,35 @@ mod tests {
     #[test]
     fn url_template() {
         let s = TileSource::new(TerrainConfig::default(), PathBuf::from("/tmp/x"));
-        assert!(s.url(Kind::Imagery, TileId::new(14, 13057, 8478)).ends_with("/14/8478/13057.jpg"));
+        assert!(s.url(Kind::Imagery, TileId::new(14, 13057, 8478)).ends_with("/14/8478/13057"));
         assert!(s.url(Kind::Dem, TileId::new(12, 3264, 2119)).ends_with("/12/3264/2119.png"));
+    }
+
+    #[test]
+    fn legacy_defaults_upgrade_but_custom_settings_stay() {
+        let mut old = TerrainConfig {
+            imagery_url: LEGACY_IMAGERY_URL.into(),
+            imagery_max_zoom: 14,
+            max_zoom: 15,
+            ..TerrainConfig::default()
+        };
+        assert!(old.upgrade());
+        assert_eq!(old.imagery_url, IMAGERY_URL);
+        assert_eq!((old.imagery_max_zoom, old.max_zoom), (17, 17));
+
+        let custom_url = "https://example.test/{z}/{x}/{y}";
+        let mut custom = TerrainConfig { imagery_url: custom_url.into(), ..TerrainConfig::default() };
+        assert!(!custom.upgrade());
+        assert_eq!(custom.imagery_url, custom_url);
+    }
+
+    #[test]
+    fn imagery_cache_is_separate_per_provider() {
+        let a = TileSource::new(TerrainConfig::default(), PathBuf::from("c"));
+        let legacy = TerrainConfig { imagery_url: LEGACY_IMAGERY_URL.into(), ..TerrainConfig::default() };
+        let b = TileSource::new(legacy, PathBuf::from("c"));
+        let id = TileId::new(3, 1, 2);
+        assert_ne!(a.cache_path(Kind::Imagery, id), b.cache_path(Kind::Imagery, id));
+        assert_eq!(a.cache_path(Kind::Dem, id), b.cache_path(Kind::Dem, id));
     }
 }
