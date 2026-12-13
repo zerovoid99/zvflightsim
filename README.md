@@ -9,9 +9,11 @@ Cross-platform (macOS, Windows, Linux) flight simulator in Rust.
 ## Build
 
 Requirements: Rust (stable), CMake, a C++17 compiler (Xcode CLT on macOS,
-MSVC Build Tools on Windows).
+MSVC Build Tools on Windows), and [Git LFS](https://git-lfs.com) for the
+aircraft models (`*.glb`).
 
 ```sh
+git lfs install && git lfs pull
 git submodule update --init --depth 1
 cargo run --release
 ```
