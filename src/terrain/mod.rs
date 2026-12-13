@@ -6,6 +6,7 @@
 //! undulation, up to ±100 m, is not yet applied); the flight model uses the
 //! same heights, so ground contact and visuals agree.
 
+mod detail;
 mod mesh;
 mod source;
 pub mod tiles;
@@ -24,6 +25,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use crate::airports::AirportDb;
 use crate::geo::Geodetic;
 use crate::world::{RenderOrigin, WorldPos};
+use detail::{DetailPlugin, DetailTexture, TerrainDetail, TerrainMaterial};
 pub use source::{TerrainConfig, TileSource};
 use tiles::TileId;
 
@@ -120,7 +122,8 @@ pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TerrainStatus>()
+        app.add_plugins(DetailPlugin)
+            .init_resource::<TerrainStatus>()
             .add_systems(Startup, setup_terrain)
             .add_systems(PostUpdate, (receive_tiles, update_lod).chain().before(TransformSystems::Propagate));
     }
@@ -168,7 +171,8 @@ fn receive_tiles(
     mut state: ResMut<TerrainState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<TerrainMaterial>>,
+    detail: Res<DetailTexture>,
     time: Res<Time>,
 ) {
     // Cap uploads per frame to avoid hitches.
@@ -181,12 +185,16 @@ fn receive_tiles(
                 m.insert_attribute(Mesh::ATTRIBUTE_POSITION, t.positions.clone());
                 m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, t.normals.clone());
                 m.insert_attribute(Mesh::ATTRIBUTE_UV_0, t.uvs.clone());
+                m.insert_attribute(Mesh::ATTRIBUTE_UV_1, t.detail_uvs.clone());
                 m.insert_indices(Indices::U32(t.indices.clone()));
-                let material = materials.add(StandardMaterial {
-                    base_color_texture: Some(images.add(tile_image(&t))),
-                    perceptual_roughness: 0.95,
-                    reflectance: 0.2,
-                    ..default()
+                let material = materials.add(TerrainMaterial {
+                    base: StandardMaterial {
+                        base_color_texture: Some(images.add(tile_image(&t))),
+                        perceptual_roughness: 0.95,
+                        reflectance: 0.2,
+                        ..default()
+                    },
+                    extension: TerrainDetail { texture: detail.0.clone() },
                 });
                 let entity = commands
                     .spawn((

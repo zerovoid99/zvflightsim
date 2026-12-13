@@ -21,6 +21,8 @@ pub struct TileData {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
+    /// Global ground-detail coordinates (see `detail::detail_uv`).
+    pub detail_uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
     /// RGBA8 mip chain (level 0 first) and its base size.
     pub texture: Vec<u8>,
@@ -71,6 +73,7 @@ pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow:
     let mut positions = Vec::with_capacity(n * n + 4 * n);
     let mut normals = Vec::with_capacity(positions.capacity());
     let mut uvs = Vec::with_capacity(positions.capacity());
+    let mut detail_uvs = Vec::with_capacity(positions.capacity());
     let at = |i: usize, j: usize| ecef[j * n + i];
     for j in 0..n {
         for i in 0..n {
@@ -84,6 +87,7 @@ pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow:
             positions.push((at(i, j) - center).as_vec3().to_array());
             normals.push(nrm.as_vec3().to_array());
             uvs.push([(iu0 + isize * i as f64 / GRID as f64) as f32, (iv0 + isize * j as f64 / GRID as f64) as f32]);
+            detail_uvs.push(super::detail::detail_uv(id, i as f64 / GRID as f64, j as f64 / GRID as f64));
         }
     }
 
@@ -112,6 +116,7 @@ pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow:
         positions.push((p - center).as_vec3().to_array());
         normals.push(normals[j * n + i]);
         uvs.push(uvs[j * n + i]);
+        detail_uvs.push(detail_uvs[j * n + i]);
         (positions.len() - 1) as u32
     };
     for w in 0..border.len() {
@@ -125,7 +130,7 @@ pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow:
     }
 
     let (texture, texture_size, mip_levels) = mip_chain(image);
-    Ok(TileData { id, center, positions, normals, uvs, indices, texture, texture_size, mip_levels })
+    Ok(TileData { id, center, positions, normals, uvs, detail_uvs, indices, texture, texture_size, mip_levels })
 }
 
 /// Deepest imagery covering `id`. Providers lack their finest levels in
