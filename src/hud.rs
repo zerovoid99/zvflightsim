@@ -23,6 +23,9 @@ impl Plugin for HudPlugin {
     }
 }
 
+/// How long "loading" stays on screen after the last tile request (s).
+const LOADING_HOLD_S: f64 = 1.0;
+
 const HELP: &str = "W/S or Up/Down pitch   A/D or Left/Right roll   Q/E rudder\n\
 = / - throttle   [ / ] trim   F/V flaps   B brakes   P parking brake\n\
 C camera   I instruments   Space pause   R reset   F7 devices   F8 calibrate   F9 weather";
@@ -77,6 +80,8 @@ fn update_hud(
     terrain: Res<TerrainStatus>,
     weather: Res<Weather>,
     start: Res<StartLocation>,
+    time: Res<Time>,
+    mut loading_until: Local<f64>,
     mut q: Query<&mut Text, (With<HudText>, Without<AttributionText>)>,
     mut attribution: Query<&mut Text, With<AttributionText>>,
 ) {
@@ -114,7 +119,13 @@ fn update_hud(
     );
     out.push_str(&format!("\n{}   terrain {} tiles", start.label, terrain.loaded));
     out.push_str(&format!("\n{}: {}", weather.status, weather.metar.summary()));
+    // In motion tiles stream in short bursts; hold the indicator for a
+    // second so it does not blink on and off.
+    let now = time.elapsed_secs_f64();
     if terrain.pending > 0 {
+        *loading_until = now + LOADING_HOLD_S;
+    }
+    if now < *loading_until {
         out.push_str(&format!(", loading {}", terrain.pending));
     }
     if let Some(err) = &terrain.error {
