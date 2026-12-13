@@ -4,7 +4,7 @@
 //! Gauges show what the real instruments would: the VSI lags, the airspeed
 //! needle is damped, the turn coordinator ball follows lateral load.
 
-mod canvas;
+pub mod canvas;
 mod faces;
 
 use bevy::prelude::*;
@@ -113,9 +113,9 @@ fn drive_gauges(
 /// setting. Off by default: the cockpit has the 3D panel, and in the chase
 /// view the overlay would cover the aircraft.
 #[derive(Resource, Default)]
-struct PanelPrefs {
-    chase: bool,
-    cockpit: bool,
+pub struct PanelPrefs {
+    pub chase: bool,
+    pub cockpit: bool,
 }
 
 
@@ -123,16 +123,18 @@ fn toggle_panel(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Res<CameraMode>,
     mut prefs: ResMut<PanelPrefs>,
+    screen: Res<State<crate::menu::Screen>>,
     mut q: Query<&mut Visibility, With<Panel>>,
 ) {
+    let flying = *screen.get() == crate::menu::Screen::Flying;
     let current = match *mode {
         CameraMode::Chase => &mut prefs.chase,
         CameraMode::Cockpit => &mut prefs.cockpit,
     };
-    if keys.just_pressed(KeyCode::KeyI) {
+    if flying && keys.just_pressed(KeyCode::KeyI) {
         *current = !*current;
     }
-    let show = *current;
+    let show = *current && flying;
     for mut v in &mut q {
         v.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
     }

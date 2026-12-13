@@ -97,6 +97,30 @@ impl Weather {
         }
     }
 
+    /// The flight moved to a new place: forget the old report and, in live
+    /// mode, fetch the nearest one again.
+    pub fn relocate(&mut self, station_elevation: f64, live: bool, now: f64) {
+        self.station_elevation = station_elevation;
+        self.metar = Metar::clear();
+        // Ask a second from now, once the aircraft has moved, so the
+        // request is made for the new place.
+        self.last_request = Some(now - REFRESH_S + 1.0);
+        // A request still running for the old place reports into the old
+        // slot and is dropped.
+        self.pending = Arc::new(Mutex::new(None));
+        if live {
+            self.mode = Mode::Live;
+            self.status = "fetching METAR...".into();
+        } else {
+            self.mode = Mode::Fixed;
+            self.status = "clear (menu)".into();
+        }
+    }
+
+    pub fn is_live(&self) -> bool {
+        matches!(self.mode, Mode::Live)
+    }
+
     /// Altimeter setting the pilot would dial in (hPa).
     pub fn qnh(&self) -> f64 {
         self.metar.qnh_hpa.map_or(1013.25, f64::from)
@@ -210,6 +234,8 @@ mod tests {
     fn weather(raw: &str) -> Weather {
         let start = StartLocation {
             label: String::new(),
+            airport: String::new(),
+            runway: String::new(),
             position: Geodetic::from_degrees(0.0, 0.0, 0.0),
             heading_rad: 0.0,
             ground: 0.0,

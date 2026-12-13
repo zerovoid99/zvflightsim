@@ -100,13 +100,21 @@ pub struct Airport {
     pub ident: String,
     pub name: String,
     pub elevation: f64,
+    /// Searched besides the name: city served and IATA code.
+    pub municipality: String,
+    pub iata: String,
 }
+
+/// Shortest runway for an airport to be offered in the search.
+const MIN_SEARCH_RUNWAY_M: f64 = 400.0;
 
 #[derive(Default)]
 pub struct AirportDb {
     pub airports: HashMap<String, Airport>,
     pub runways: Vec<Runway>,
     grid: HashMap<(i32, i32), Vec<usize>>,
+    /// Longest runway per airport ident, metres.
+    longest: HashMap<String, f64>,
 }
 
 #[derive(Deserialize)]
@@ -120,6 +128,10 @@ struct AirportRow {
     icao_code: Option<String>,
     #[serde(default)]
     gps_code: Option<String>,
+    #[serde(default)]
+    municipality: Option<String>,
+    #[serde(default)]
+    iata_code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -173,6 +185,8 @@ impl AirportDb {
                     ident: r.ident,
                     name: r.name,
                     elevation: r.elevation_ft.unwrap_or(0.0) * FT_TO_M,
+                    municipality: r.municipality.unwrap_or_default(),
+                    iata: r.iata_code.unwrap_or_default(),
                 },
             );
         }
@@ -222,6 +236,8 @@ impl AirportDb {
                     db.grid.entry((cy, cx)).or_default().push(idx);
                 }
             }
+            let longest = db.longest.entry(runway.airport.clone()).or_insert(0.0);
+            *longest = longest.max(runway.length);
             db.runways.push(runway);
         }
         Ok(db)
@@ -272,6 +288,59 @@ impl AirportDb {
                 (gap < reach).then_some(surface)
             })
             .fold(h, f64::min)
+    }
+
+    /// Runway end idents at `airport`, longest runway first ("06", "24", …).
+    pub fn runway_idents(&self, airport: &str) -> Vec<String> {
+        let Some(apt) = self.airport(airport) else { return Vec::new() };
+        let mut rwys: Vec<&Runway> = self.runways.iter().filter(|r| r.airport == apt.ident).collect();
+        rwys.sort_by(|a, b| b.length.total_cmp(&a.length));
+        rwys.iter()
+            .flat_map(|r| [r.le.ident.clone(), r.he.ident.clone()])
+            .filter(|i| !i.is_empty())
+            .collect()
+    }
+
+    /// Airports with a runway of at least `MIN_SEARCH_RUNWAY_M`, matching
+    /// `query` by code (exact, then prefix), then by name or city; within
+    /// each group, longest runway first.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<&Airport> {
+        let q = query.trim().to_ascii_uppercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(u8, &Airport)> = self
+            .airports
+            .iter()
+            // Aliases repeat an airport under its ICAO/GPS code; keep the
+            // entry under its own ident.
+            .filter(|(key, a)| *key == &a.ident)
+            .filter_map(|(_, a)| {
+                let rank = if a.ident == q || a.iata == q {
+                    0
+                } else if a.ident.starts_with(&q) {
+                    1
+                } else if a.name.to_ascii_uppercase().contains(&q)
+                    || a.municipality.to_ascii_uppercase().contains(&q)
+                {
+                    2
+                } else {
+                    return None;
+                };
+                Some((rank, a))
+            })
+            .filter(|(_, a)| self.longest_runway(&a.ident) >= MIN_SEARCH_RUNWAY_M)
+            .collect();
+        hits.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| self.longest_runway(&b.1.ident).total_cmp(&self.longest_runway(&a.1.ident)))
+                .then_with(|| a.1.ident.cmp(&b.1.ident))
+        });
+        hits.into_iter().take(limit).map(|(_, a)| a).collect()
+    }
+
+    fn longest_runway(&self, ident: &str) -> f64 {
+        self.longest.get(ident).copied().unwrap_or(0.0)
     }
 
     pub fn airport(&self, code: &str) -> Option<&Airport> {
@@ -340,6 +409,18 @@ pub const FALLBACK_RUNWAYS: &str = "\
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_finds_by_code_and_name_and_lists_runways() {
+        let db = AirportDb::parse(FALLBACK_AIRPORTS.as_bytes(), FALLBACK_RUNWAYS.as_bytes()).unwrap();
+        assert_eq!(db.search("wihh", 5).first().map(|a| a.ident.as_str()), Some("WIHH"));
+        assert_eq!(db.search("halim", 5).first().map(|a| a.ident.as_str()), Some("WIHH"));
+        assert_eq!(db.search("jakarta", 5).first().map(|a| a.ident.as_str()), Some("WIHH"));
+        assert_eq!(db.search("hlp", 5).first().map(|a| a.ident.as_str()), Some("WIHH"));
+        assert!(db.search("", 5).is_empty());
+        assert!(db.search("ZZZZNOPE", 5).is_empty());
+        assert_eq!(db.runway_idents("WIHH"), vec!["06".to_string(), "24".to_string()]);
+    }
 
     fn db() -> AirportDb {
         AirportDb::parse(FALLBACK_AIRPORTS.as_bytes(), FALLBACK_RUNWAYS.as_bytes()).unwrap()

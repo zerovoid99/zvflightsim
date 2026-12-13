@@ -43,6 +43,11 @@ impl Default for HeadLook {
 
 const DEFAULT_FOV_DEG: f32 = 60.0;
 
+/// Slow orbit around the parked aircraft behind the main menu: the angle
+/// in radians around the local vertical, or None in flight.
+#[derive(Resource, Default)]
+pub struct Showcase(pub Option<f64>);
+
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
@@ -62,6 +67,7 @@ impl Plugin for CameraPlugin {
         }
         app.insert_resource(mode)
             .insert_resource(look)
+            .init_resource::<Showcase>()
             .add_systems(Startup, spawn_camera)
             .add_systems(Update, (head_look, follow_aircraft).chain().after(crate::sim::SyncAircraft));
     }
@@ -106,8 +112,11 @@ fn head_look(
     scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     mut projection: Query<&mut Projection, With<MainCamera>>,
 ) {
-    if (mode.is_changed() && !mode.is_added()) || buttons.just_pressed(MouseButton::Middle) {
+    if buttons.just_pressed(MouseButton::Middle) {
         *look = HeadLook::default();
+    } else if mode.is_changed() && !mode.is_added() {
+        // A new view looks ahead again but keeps the chosen zoom.
+        *look = HeadLook { fov_deg: look.fov_deg, ..default() };
     }
     if buttons.pressed(MouseButton::Right) {
         let k = 0.004 * look.fov_deg / DEFAULT_FOV_DEG;
@@ -129,6 +138,7 @@ fn head_look(
 
 fn follow_aircraft(
     mode: Res<CameraMode>,
+    showcase: Res<Showcase>,
     look: Res<HeadLook>,
     def: Option<Res<AircraftDef>>,
     sim: Res<Sim>,
@@ -141,6 +151,22 @@ fn follow_aircraft(
     let here = Geodetic::from_ecef(ac_pos.0);
     let up = here.up();
 
+    if let Some(angle) = showcase.0 {
+        // Low three-quarter view from in front of the wing, slowly
+        // circling; the aircraft sits in the upper part of the frame,
+        // clear of the menu cards along the bottom.
+        let ned = here.ned_to_ecef();
+        let fwd = ac_rot.0 * DVec3::X;
+        let flat = (fwd - up * fwd.dot(up)).try_normalize().unwrap_or(ned.x_axis);
+        let orbit = DQuat::from_axis_angle(up, angle);
+        let pos = ac_pos.0 + orbit * (flat * 12.0 + flat.cross(up) * 7.0) + up * 1.6;
+        // Aim below the aircraft so it sits about 15° above the centre.
+        let target = ac_pos.0 - up * 3.6;
+        cam_pos.0 = pos;
+        cam_rot.0 = look_rotation(target - pos, up);
+        origin.0 = pos;
+        return;
+    }
     let (pos, rot) = match *mode {
         CameraMode::Chase => {
             // Behind and above along the aircraft's heading only, so the

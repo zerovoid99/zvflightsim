@@ -123,6 +123,10 @@ pub struct TerrainStatus {
     /// Tiles on screen this frame.
     pub drawn: usize,
     pub pending: usize,
+    /// Zoom level of the drawn tile under the camera, and the finest the
+    /// camera can get: scenery is complete there when they meet.
+    pub zoom_here: u8,
+    pub max_zoom: u8,
     pub error: Option<String>,
     pub attribution: String,
 }
@@ -394,6 +398,10 @@ fn update_lod(
     status.loaded = state.loaded.len();
     status.drawn = draw.len();
     status.pending = state.pending.len();
+    let here = crate::geo::Geodetic::from_ecef(camera);
+    let (lat, lon) = (here.lat.to_degrees(), here.lon.to_degrees());
+    status.zoom_here = draw.iter().filter(|id| TileId::containing(lat, lon, id.z) == **id).map(|id| id.z).max().unwrap_or(0);
+    status.max_zoom = cfg.max_zoom;
     status.error = state.last_error.clone();
 }
 

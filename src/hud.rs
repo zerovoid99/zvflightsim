@@ -19,14 +19,14 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_hud).add_systems(Update, update_hud);
+        app.add_systems(Startup, spawn_hud).add_systems(Update, (update_hud, show_in_flight));
     }
 }
 
 /// How long "loading" stays on screen after the last tile request (s).
 const LOADING_HOLD_S: f64 = 1.0;
 
-const HELP: &str = "W/S or Up/Down pitch   A/D or Left/Right roll   Q/E rudder\n\
+pub const HELP: &str = "W/S or Up/Down pitch   A/D or Left/Right roll   Q/E rudder\n\
 = / - throttle   [ / ] trim   F/V flaps   B brakes   P parking brake\n\
 C camera   I instruments   Space pause   R reset   F7 devices   F8 calibrate   F9 weather";
 
@@ -60,7 +60,7 @@ fn spawn_hud(mut commands: Commands) {
             ..default()
         })
         .with_children(|col| {
-            col.spawn((Text::new(HELP), font, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.75))));
+            col.spawn((HelpText, Text::new(HELP), font, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.75))));
             col.spawn((
                 AttributionText,
                 Text::new(""),
@@ -71,6 +71,21 @@ fn spawn_hud(mut commands: Commands) {
                 TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6)),
             ));
         });
+}
+
+#[derive(Component)]
+struct HelpText;
+
+/// Flight data and key help only in flight; the data attribution stays
+/// visible on every screen.
+fn show_in_flight(
+    screen: Res<State<crate::menu::Screen>>,
+    mut q: Query<&mut Visibility, Or<(With<HudText>, With<HelpText>)>>,
+) {
+    let v = if *screen.get() == crate::menu::Screen::Flying { Visibility::Inherited } else { Visibility::Hidden };
+    for mut vis in &mut q {
+        vis.set_if_neq(v);
+    }
 }
 
 /// Angles are in degrees; the default font has no ° glyph.

@@ -82,7 +82,8 @@ impl Plugin for InputPlugin {
                     devices::expire_status,
                     devices::update_monitor,
                 )
-                    .chain(),
+                    .chain()
+                    .run_if(in_state(crate::menu::Screen::Flying)),
             );
     }
 }

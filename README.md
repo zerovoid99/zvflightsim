@@ -18,6 +18,13 @@ cargo run --release
 
 The first build compiles JSBSim (a few minutes).
 
+The sim opens on the main menu: **New Flight** picks the departure airport
+(search by ICAO/IATA code, name or city), runway, a runway or airborne start
+and live or clear weather; **Resume** continues the flight behind the menu, or
+the one saved when the sim was last closed (`last_flight.toml` in the config
+directory); **Settings** sets sound, view, instrument overlay and field of
+view. Esc in flight returns to the menu.
+
 Environment options:
 
 | Variable | Effect |
@@ -31,6 +38,7 @@ Environment options:
 | `ZV_WEATHER` | `live` (default: nearest METAR, refreshed every 15 min), `clear`, or a raw METAR string |
 | `ZV_VIEW=yaw,pitch` | initial head direction in degrees (e.g. `-60,-10`) |
 | `ZV_MUTE=1` | start with sound muted |
+| `ZV_MENU=off` | skip the main menu and fly straight away |
 | `ZV_DATA_DIR` / `ZV_CONFIG_DIR` / `ZV_CACHE_DIR` | override the assets / config / download cache directories |
 
 ## Controls
@@ -55,6 +63,7 @@ Environment options:
 | M | mute / unmute |
 | F9 | refresh live weather |
 | Space | pause |
+| Esc | main menu |
 | R | reset to runway |
 
 ## Joystick, HOTAS, yoke, pedals
@@ -173,6 +182,7 @@ conditions.
 | JSBSim (`vendor/jsbsim`, linked by `crates/jsbsim`) | LGPL-2.1-or-later |
 | JSBSim aircraft, engine and systems data (`assets/jsbsim`) | LGPL-2.1-or-later, see [assets/jsbsim/README.md](assets/jsbsim/README.md) |
 | Bevy and other Rust dependencies | mostly MIT OR Apache-2.0, see `Cargo.lock` |
+| Barlow Condensed font (`assets/fonts`) | SIL Open Font License 1.1, see [assets/fonts/OFL.txt](assets/fonts/OFL.txt) |
 
 JSBSim is linked statically. This complies with the LGPL because the complete
 source is available here, so anyone can rebuild against a modified JSBSim.

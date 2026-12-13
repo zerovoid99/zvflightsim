@@ -39,6 +39,9 @@ pub fn load_db() -> Arc<AirportDb> {
 #[derive(Resource, Clone, Debug)]
 pub struct StartLocation {
     pub label: String,
+    /// Airport code and runway end, e.g. "WIHH" and "06".
+    pub airport: String,
+    pub runway: String,
     pub position: Geodetic,
     pub heading_rad: f64,
     /// Ground height (m) under the start position.
@@ -73,6 +76,8 @@ impl StartLocation {
         pos.height = r.elevation_at(along_from_le);
         Some(Self {
             label: format!("{} {} runway {}", r.airport, db.airport(&r.airport).map_or("", |a| a.name.as_str()), end.ident),
+            airport: r.airport.clone(),
+            runway: end.ident.clone(),
             position: pos,
             heading_rad: heading,
             ground: pos.height,

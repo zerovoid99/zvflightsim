@@ -1,5 +1,6 @@
-// Bevy system queries routinely exceed clippy's type-complexity threshold.
-#![allow(clippy::type_complexity)]
+// Bevy systems routinely exceed clippy's type-complexity and argument-count
+// thresholds.
+#![allow(clippy::type_complexity, clippy::too_many_arguments)]
 // Release builds on Windows are GUI apps (no console window); logs still go
 // to stderr when started from a terminal on other platforms.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,6 +15,7 @@ mod geo;
 mod hud;
 mod input;
 mod instruments;
+mod menu;
 mod noise;
 mod paths;
 mod sim;
@@ -89,26 +91,25 @@ fn main() {
             camera::CameraPlugin,
             hud::HudPlugin,
             instruments::InstrumentsPlugin,
+            menu::MenuPlugin,
             startup::StartupPlugin,
         ))
         .add_systems(Startup, spawn_sun)
+        .add_systems(Update, aim_sun)
         .run();
 }
 
-/// Fixed mid-morning sun over the start airport. Render space keeps ECEF
-/// axes, so the light's rotation is expressed in ECEF too.
-fn spawn_sun(mut commands: Commands, start: Res<StartLocation>) {
-    let (elevation, azimuth) = (50f64.to_radians(), 80f64.to_radians());
-    let ned = start.position.ned_to_ecef();
-    let to_sun = ned * DVec3::new(elevation.cos() * azimuth.cos(), elevation.cos() * azimuth.sin(), -elevation.sin());
-    let up = start.position.up();
+/// Mid-morning sun over the start airport, re-aimed whenever the flight
+/// moves to another airport. Render space keeps ECEF axes, so the light's
+/// rotation is expressed in ECEF too.
+fn spawn_sun(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {
             illuminance: light_consts::lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::default().looking_to(-to_sun.as_vec3(), up.as_vec3()),
+        Transform::default(),
         CascadeShadowConfigBuilder {
             first_cascade_far_bound: 25.0,
             maximum_distance: 600.0,
@@ -116,5 +117,18 @@ fn spawn_sun(mut commands: Commands, start: Res<StartLocation>) {
         }
         .build(),
     ));
+}
+
+fn aim_sun(start: Res<StartLocation>, mut sun: Query<&mut Transform, With<DirectionalLight>>) {
+    if !start.is_changed() {
+        return;
+    }
+    let (elevation, azimuth) = (50f64.to_radians(), 80f64.to_radians());
+    let ned = start.position.ned_to_ecef();
+    let to_sun = ned * DVec3::new(elevation.cos() * azimuth.cos(), elevation.cos() * azimuth.sin(), -elevation.sin());
+    let up = start.position.up();
+    for mut t in &mut sun {
+        *t = Transform::default().looking_to(-to_sun.as_vec3(), up.as_vec3());
+    }
 }
 

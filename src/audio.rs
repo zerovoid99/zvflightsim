@@ -250,9 +250,9 @@ impl Decodable for Synth {
 }
 
 #[derive(Resource)]
-struct AudioState {
+pub struct AudioState {
     params: Arc<Params>,
-    muted: bool,
+    pub muted: bool,
 }
 
 pub struct SimAudioPlugin;
@@ -278,8 +278,10 @@ fn update_audio(
     controls: Res<PilotControls>,
     mode: Res<CameraMode>,
     keys: Res<ButtonInput<KeyCode>>,
+    screen: Res<State<crate::menu::Screen>>,
 ) {
-    if keys.just_pressed(KeyCode::KeyM) {
+    // In the menu M is typed into the airport search instead.
+    if keys.just_pressed(KeyCode::KeyM) && *screen.get() == crate::menu::Screen::Flying {
         state.muted = !state.muted;
     }
     let s = &sim.curr;

@@ -56,23 +56,37 @@ pub struct SyncAircraft;
 #[derive(Message)]
 pub struct ResetFlight;
 
+/// Whether flights start lined up on the runway or in the air above it.
+/// `ZV_START=air` picks the air start for the first flight.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartMode {
+    pub airborne: bool,
+}
+
+impl StartMode {
+    fn from_env() -> Self {
+        Self { airborne: std::env::var("ZV_START").as_deref() == Ok("air") }
+    }
+}
+
 pub struct SimPlugin;
 
 impl Plugin for SimPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Time::<Fixed>::from_hz(FDM_HZ))
             .add_message::<ResetFlight>()
+            .insert_resource(StartMode::from_env())
             .add_systems(Startup, setup_sim)
             .add_systems(FixedUpdate, step_fdm)
             .add_systems(Update, (handle_reset, sync_aircraft).chain().in_set(SyncAircraft));
     }
 }
 
-/// Where flights start: lined up on the start runway, or with
-/// `ZV_START=air` 3000 ft above it at 100 kt.
-fn start_state(start: &StartLocation) -> InitialState {
+/// Where flights start: lined up on the start runway, or airborne 3000 ft
+/// above it at 100 kt.
+pub fn start_state(start: &StartLocation, mode: StartMode) -> InitialState {
     let mut pos = start.position;
-    let airborne = std::env::var("ZV_START").as_deref() == Ok("air");
+    let airborne = mode.airborne;
     if airborne {
         pos.height += 3000.0 * crate::geo::FT_TO_M;
     }
@@ -104,6 +118,7 @@ fn aircraft_id() -> String {
 pub fn setup_sim(
     mut commands: Commands,
     start: Res<StartLocation>,
+    mode: Res<StartMode>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -123,7 +138,7 @@ pub fn setup_sim(
         paused: false,
         error: None,
     };
-    let init = start_state(&start);
+    let init = start_state(&start, *mode);
     sim.reset(&init);
     commands.insert_resource(sim);
     commands.insert_resource(PilotControls(start_controls(&init)));
@@ -165,9 +180,10 @@ fn handle_reset(
     mut sim: ResMut<Sim>,
     mut controls: ResMut<PilotControls>,
     start: Res<StartLocation>,
+    mode: Res<StartMode>,
 ) {
     if events.read().last().is_some() {
-        let init = start_state(&start);
+        let init = start_state(&start, *mode);
         controls.0 = start_controls(&init);
         sim.reset(&init);
         sim.paused = false;
