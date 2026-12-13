@@ -239,37 +239,56 @@ fn request_priority(id: TileId, camera: DVec3) -> (u64, u8) {
 
 /// Picks what to draw: desired leaves where loaded, otherwise the nearest
 /// loaded ancestor (so there are no holes while children stream in).
-fn select(
-    id: TileId,
-    camera: DVec3,
-    cfg: &TerrainConfig,
-    loaded: &HashMap<TileId, Loaded>,
-    draw: &mut Vec<TileId>,
-    want: &mut Vec<TileId>,
-) {
-    if !loaded.contains_key(&id) {
-        want.push(id);
-    }
+/// Returns whether `id`'s whole area is covered by what it pushed to `draw`.
+///
+/// Coverage, not "children loaded", decides whether a split tile is needed:
+/// a split tile is never drawn, so it gets evicted; if its parent then fell
+/// back to drawing itself, the detail below would collapse for a frame and
+/// flicker on every eviction.
+fn select(id: TileId, camera: DVec3, cfg: &TerrainConfig, loaded: &HashMap<TileId, Loaded>, out: &mut Selection) -> bool {
+    let here = loaded.contains_key(&id);
     if !should_split(id, camera, cfg) {
-        if loaded.contains_key(&id) {
-            draw.push(id);
+        if here {
+            out.draw.push(id);
+        } else {
+            out.want.push(id);
         }
-        return;
+        return here;
     }
-    let ready = id.children().iter().all(|c| loaded.contains_key(c));
-    if ready || !loaded.contains_key(&id) {
-        for c in id.children() {
-            select(c, camera, cfg, loaded, draw, want);
-        }
-    } else {
-        // Children not loaded yet: draw this tile, keep requesting them.
-        draw.push(id);
-        for c in id.children() {
-            if !loaded.contains_key(&c) {
-                want.push(c);
-            }
-        }
+    if here {
+        // Kept while in the active tree, so it is at hand as a fallback the
+        // moment a new tile below it is needed.
+        out.keep.push(id);
     }
+    let start = out.draw.len();
+    let mut covered = true;
+    for c in id.children() {
+        covered &= select(c, camera, cfg, loaded, out);
+    }
+    if covered {
+        // Needed neither for drawing nor as a fallback: not requested.
+        return true;
+    }
+    if here {
+        // Children still streaming: draw this tile in their place.
+        out.draw.truncate(start);
+        out.draw.push(id);
+        return true;
+    }
+    // Neither: draw what the children have and request this as a fallback.
+    out.want.push(id);
+    false
+}
+
+/// Output of [`select`].
+#[derive(Default)]
+struct Selection {
+    /// Tiles to show.
+    draw: Vec<TileId>,
+    /// Tiles to load.
+    want: Vec<TileId>,
+    /// Loaded split tiles in the active tree: not shown, not evicted.
+    keep: Vec<TileId>,
 }
 
 fn update_lod(
@@ -284,11 +303,17 @@ fn update_lod(
     let now = time.elapsed_secs_f64();
     let cfg = &data.source.cfg;
     let camera = origin.0;
-    let (mut draw, mut want) = (Vec::new(), Vec::new());
+    let mut sel = Selection::default();
     let n = TileId::count(ROOT_ZOOM);
     for y in 0..n {
         for x in 0..n {
-            select(TileId::new(ROOT_ZOOM, x, y), camera, cfg, &state.loaded, &mut draw, &mut want);
+            select(TileId::new(ROOT_ZOOM, x, y), camera, cfg, &state.loaded, &mut sel);
+        }
+    }
+    let Selection { draw, mut want, keep } = sel;
+    for id in keep {
+        if let Some(t) = state.loaded.get_mut(&id) {
+            t.last_drawn = now;
         }
     }
 
@@ -370,15 +395,75 @@ mod tests {
     }
 
     #[test]
+    fn covered_parent_is_not_requested_again() {
+        let cfg = TerrainConfig::default();
+        let cam = Geodetic::from_degrees(-6.27, 106.89, 100.0).to_ecef();
+        let parent = TileId::containing(-6.27, 106.89, cfg.max_zoom - 1);
+        let mut loaded = HashMap::new();
+        for c in parent.children() {
+            loaded.insert(c, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0 });
+        }
+        let mut sel = Selection::default();
+        select(parent, cam, &cfg, &loaded, &mut sel);
+        assert_eq!(sel.draw.len(), 4, "the children are drawn");
+        assert!(sel.want.is_empty(), "evicted parent must not be reloaded: {:?}", sel.want);
+    }
+
+    #[test]
     fn selection_falls_back_to_loaded_ancestors() {
         let cfg = TerrainConfig::default();
         let cam = Geodetic::from_degrees(-6.27, 106.89, 100.0).to_ecef();
         let mut loaded = HashMap::new();
         let root = TileId::containing(-6.27, 106.89, ROOT_ZOOM);
         loaded.insert(root, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0 });
-        let (mut draw, mut want) = (Vec::new(), Vec::new());
-        select(root, cam, &cfg, &loaded, &mut draw, &mut want);
-        assert_eq!(draw, vec![root], "only the loaded root can be drawn");
-        assert!(want.iter().all(|t| t.z == ROOT_ZOOM + 1), "requests its children next");
+        let mut sel = Selection::default();
+        select(root, cam, &cfg, &loaded, &mut sel);
+        assert_eq!(sel.draw, vec![root], "only the loaded root can be drawn");
+        for c in root.children() {
+            assert!(sel.want.contains(&c), "requests its children: {c:?}");
+        }
+        assert!(!sel.want.contains(&root));
+    }
+
+    fn mark_loaded(loaded: &mut HashMap<TileId, Loaded>, ids: impl IntoIterator<Item = TileId>) {
+        for id in ids {
+            loaded.insert(id, Loaded { entity: Entity::PLACEHOLDER, last_drawn: 0.0 });
+        }
+    }
+
+    #[test]
+    fn evicted_middle_tile_does_not_collapse_detail() {
+        // P and its 16 grandchildren are loaded; the 4 children in between
+        // (split, never drawn) were evicted. P must not fall back to itself.
+        let cfg = TerrainConfig::default();
+        let p = TileId::containing(-6.27, 106.89, cfg.max_zoom - 2);
+        let (lat, lon) = p.lat_lon_at(0.5, 0.5);
+        let cam = Geodetic::from_degrees(lat, lon, 100.0).to_ecef();
+        assert!(p.children().iter().all(|c| should_split(*c, cam, &cfg)), "test needs split children");
+        let mut loaded = HashMap::new();
+        mark_loaded(&mut loaded, [p]);
+        mark_loaded(&mut loaded, p.children().iter().flat_map(|c| c.children()));
+        let mut sel = Selection::default();
+        assert!(select(p, cam, &cfg, &loaded, &mut sel));
+        assert_eq!(sel.draw.len(), 16, "grandchildren drawn: {:?}", sel.draw);
+        assert!(!sel.draw.contains(&p));
+        assert_eq!(sel.keep, vec![p], "the split parent stays loaded");
+        assert!(sel.want.is_empty(), "nothing to reload: {:?}", sel.want);
+    }
+
+    #[test]
+    fn partial_detail_falls_back_to_parent() {
+        let cfg = TerrainConfig::default();
+        let p = TileId::containing(-6.27, 106.89, cfg.max_zoom - 2);
+        let (lat, lon) = p.lat_lon_at(0.5, 0.5);
+        let cam = Geodetic::from_degrees(lat, lon, 100.0).to_ecef();
+        let mut loaded = HashMap::new();
+        mark_loaded(&mut loaded, [p]);
+        // Only 15 of the 16 grandchildren: P is drawn instead, no holes.
+        mark_loaded(&mut loaded, p.children().iter().flat_map(|c| c.children()).skip(1));
+        let mut sel = Selection::default();
+        assert!(select(p, cam, &cfg, &loaded, &mut sel));
+        assert_eq!(sel.draw, vec![p]);
+        assert_eq!(sel.want.len(), 2, "the missing grandchild and its parent: {:?}", sel.want);
     }
 }
