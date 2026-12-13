@@ -68,15 +68,21 @@ impl Runway {
         self.le.elevation + (self.he.elevation - self.le.elevation) * t
     }
 
-    /// Height to use at (lat, lon) given the DEM height there: the runway
-    /// surface on and around the pavement, blended back to the DEM.
-    pub fn flatten(&self, lat: f64, lon: f64, dem: f64) -> Option<f64> {
+    /// Distance (m) from a point to the pavement rectangle (0 on it), and
+    /// the runway surface elevation abeam the point.
+    fn pavement_gap(&self, lat: f64, lon: f64) -> (f64, f64) {
         let (along, across) = self.local(lat, lon);
         let len = self.geometric_length();
         let dx = (-along).max(along - len).max(0.0);
         let dy = (across.abs() - self.width / 2.0).max(0.0);
-        let d = (dx * dx + dy * dy).sqrt() - FLAT_MARGIN_M;
-        let surface = self.elevation_at(along);
+        ((dx * dx + dy * dy).sqrt(), self.elevation_at(along))
+    }
+
+    /// Height to use at (lat, lon) given the DEM height there: the runway
+    /// surface on and around the pavement, blended back to the DEM.
+    pub fn flatten(&self, lat: f64, lon: f64, dem: f64) -> Option<f64> {
+        let (gap, surface) = self.pavement_gap(lat, lon);
+        let d = gap - FLAT_MARGIN_M;
         if d <= 0.0 {
             Some(surface)
         } else if d < BLEND_M {
@@ -255,6 +261,19 @@ impl AirportDb {
         best.map(|(h, _)| h)
     }
 
+    /// Visual-mesh height: `h`, but never above a runway surface within
+    /// `reach` metres of its pavement. A coarse terrain triangle spans
+    /// vertices far from the runway; without this it can rise through the
+    /// runway, which sits only centimetres above the ground.
+    pub fn sink_under_runways(&self, lat: f64, lon: f64, h: f64, reach: f64) -> f64 {
+        self.runways_near(lat, lon)
+            .filter_map(|r| {
+                let (gap, surface) = r.pavement_gap(lat, lon);
+                (gap < reach).then_some(surface)
+            })
+            .fold(h, f64::min)
+    }
+
     pub fn airport(&self, code: &str) -> Option<&Airport> {
         self.airports.get(&code.to_ascii_uppercase())
     }
@@ -324,6 +343,23 @@ mod tests {
 
     fn db() -> AirportDb {
         AirportDb::parse(FALLBACK_AIRPORTS.as_bytes(), FALLBACK_RUNWAYS.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn terrain_is_sunk_only_near_runways() {
+        let db = db();
+        let r = &db.runways[0];
+        let (lat, lon) = ((r.le.lat + r.he.lat) / 2.0, (r.le.lon + r.he.lon) / 2.0);
+        let surface = r.elevation_at(r.geometric_length() / 2.0);
+        // On the runway a hill is pulled down to the surface, a hollow kept.
+        assert!((db.sink_under_runways(lat, lon, surface + 7.0, 100.0) - surface).abs() < 0.01);
+        assert_eq!(db.sink_under_runways(lat, lon, surface - 3.0, 100.0), surface - 3.0);
+        // ~1.1 km north of the centreline: out of a 100 m reach, inside 2 km.
+        let north = lat + 0.01;
+        assert_eq!(db.sink_under_runways(north, lon, surface + 7.0, 100.0), surface + 7.0);
+        // Pulled to the (sloping) surface abeam the point, not the midpoint's.
+        let highest = r.le.elevation.max(r.he.elevation);
+        assert!(db.sink_under_runways(north, lon, surface + 7.0, 2_000.0) <= highest);
     }
 
     #[test]

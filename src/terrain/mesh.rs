@@ -10,6 +10,9 @@ use crate::geo::Geodetic;
 /// Quads per tile edge.
 pub const GRID: usize = 32;
 
+/// Coarsest grid spacing (m) at which terrain is sunk under runways.
+const MAX_SINK_SPACING_M: f64 = 1_500.0;
+
 /// CPU-side tile, ready to become Bevy assets on the main thread.
 pub struct TileData {
     pub id: TileId,
@@ -41,6 +44,11 @@ pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow:
     let (iu0, iv0, isize) = id.sub_rect_in(img_id);
 
     let n = GRID + 1;
+    // Any vertex of a triangle that overlaps a runway lies within one cell
+    // diagonal of it; keep those at or below the runway surface. Skipped on
+    // very coarse tiles, where it would dent kilometres of terrain.
+    let spacing = id.edge_m() / GRID as f64;
+    let runway_reach = if spacing <= MAX_SINK_SPACING_M { spacing * 1.5 } else { 0.0 };
     let mut geo = Vec::with_capacity(n * n);
     for j in 0..n {
         for i in 0..n {
@@ -50,7 +58,10 @@ pub fn build_tile(src: &TileSource, airports: &AirportDb, id: TileId) -> anyhow:
                 let (du, dv) = dem_id.uv_of(la, lo);
                 Some(dem.sample(du, dv))
             };
-            let h = height_at(sample, airports, lat, lon);
+            let mut h = height_at(sample, airports, lat, lon);
+            if runway_reach > 0.0 {
+                h = airports.sink_under_runways(lat, lon, h, runway_reach);
+            }
             geo.push(Geodetic::from_degrees(lat, lon, h));
         }
     }
