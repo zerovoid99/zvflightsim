@@ -6,6 +6,7 @@
 //! 15 minutes), `clear`, or a raw METAR string. F9 refreshes live weather.
 
 pub mod metar;
+mod dome;
 mod sky;
 
 use std::sync::{Arc, Mutex};

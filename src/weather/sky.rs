@@ -11,6 +11,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
+use super::dome::{DomePlugin, SkyTint};
 use super::{Cover, Weather};
 use crate::camera::MainCamera;
 use crate::geo::Geodetic;
@@ -28,7 +29,8 @@ pub struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CloudField>()
+        app.add_plugins(DomePlugin)
+            .init_resource::<CloudField>()
             .add_systems(Startup, setup_sky)
             .add_systems(Update, (rebuild_layers, stream_clouds, face_camera, decks_follow, haze_and_light).chain());
     }
@@ -454,6 +456,7 @@ fn haze_and_light(
     mut fog: Query<&mut DistanceFog, With<MainCamera>>,
     mut sun: Query<&mut DirectionalLight>,
     mut ambient: ResMut<GlobalAmbientLight>,
+    mut tint: ResMut<SkyTint>,
 ) {
     let cam = Geodetic::from_ecef(origin.0);
     let h = cam.height;
@@ -469,10 +472,10 @@ fn haze_and_light(
     } else {
         clear + (surface - clear) * (-(above_station - haze_top) / 600.0).exp()
     };
-    let mut color = Color::srgb(0.66, 0.74, 0.86);
-    if vis < 8_000.0 {
-        color = Color::srgb(0.70, 0.73, 0.76);
-    }
+    // Haze whitens the horizon and washes the blue out of the zenith.
+    let haze = (1.0 - (vis as f32 - 5_000.0) / 25_000.0).clamp(0.0, 1.0);
+    let mut color = Color::srgb(0.66, 0.74, 0.86).mix(&Color::srgb(0.76, 0.79, 0.84), haze);
+    let mut zenith = Color::srgb(0.20, 0.40, 0.78).mix(&Color::srgb(0.34, 0.51, 0.80), haze);
     let mut light = 1.0f32;
     for l in &field.layers {
         let inside = h > l.base_msl && h < l.base_msl + l.thickness;
@@ -480,6 +483,7 @@ fn haze_and_light(
         if inside && solid {
             density = density.max(3.912 / 120.0);
             color = Color::srgb(0.80, 0.81, 0.83);
+            zenith = color;
         }
         if h < l.base_msl + l.thickness * 0.5 {
             light *= 1.0 - 0.8 * l.cover.fraction().powf(1.5);
@@ -493,6 +497,15 @@ fn haze_and_light(
         s.illuminance = SUN_LUX * light.max(0.08);
     }
     ambient.brightness = AMBIENT * (0.55 + 0.45 * light);
+    // Under a deck the sky above is cloud grey, not blue.
+    let grey = Color::srgb(0.62, 0.64, 0.68);
+    let overcast = 1.0 - light;
+    let new = SkyTint {
+        horizon: color,
+        zenith: zenith.mix(&grey, overcast),
+        sun: (light - 0.3).max(0.0) / 0.7,
+    };
+    tint.set_if_neq(new);
 }
 
 #[cfg(test)]
