@@ -206,7 +206,9 @@ fn bind_animated_nodes(
             continue;
         }
         found += channels.len();
-        commands.entity(e).insert(Animated { channels, base: *t });
+        // Nodes without a mesh of their own (bones, groups) may come
+        // without visibility components; the animation needs them.
+        commands.entity(e).insert(Animated { channels, base: *t }).insert_if_new(Visibility::Inherited);
     }
     if found < def.animate.len() {
         warn!("aircraft model: {found} of {} animation channels bound", def.animate.len());

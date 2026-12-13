@@ -31,7 +31,7 @@ Environment options:
 |---|---|
 | `ZV_CAMERA=cockpit` | start in the cockpit view |
 | `ZV_START=air` | start 3000 ft above the runway at 100 kt |
-| `ZV_AIRCRAFT=<id>` | fly `assets/aircraft/<id>/aircraft.toml` (default `c172p`) |
+| `ZV_AIRCRAFT=<id>` | fly `assets/aircraft/<id>/aircraft.toml` (default `c182`, else `c172p`) |
 | `ZV_AIRPORT=<ICAO>` | start airport (default `WIHH`) |
 | `ZV_RUNWAY=<ident>` | start runway end, e.g. `24` (default: longest runway, low end) |
 | `ZV_NO_FOG=1` | disable distance haze |
@@ -158,10 +158,16 @@ In the cockpit view the mix is muffled.
 
 `assets/aircraft/<id>/aircraft.toml` links a JSBSim model (`fdm`) to a glTF
 model and lists animated nodes (propeller, ailerons, elevator, rudder,
-flaps). The bundled C172 model is a generated low-poly stand-in
-(`python3 tools/gen_c172_glb.py`); replace `model` with an artist-made glTF
-in glTF axes (+Y up, +Z forward) with its origin at the CG, and match the
-node names.
+flaps). Models are in glTF axes (+Y up, +Z forward) with the origin at the
+CG; node names must match.
+
+- `c182` (default): Cessna 182 Skylane, a detailed model with a G1000 cockpit
+  (live gauges on the pilot's display), flown with the C172P flight model.
+  Adapted from a Sketchfab model under CC BY-NC-SA 4.0 by
+  `tools/import_c182.py`; see
+  [assets/aircraft/c182/LICENSE.md](assets/aircraft/c182/LICENSE.md).
+- `c172p`: a generated low-poly C172 (`python3 tools/gen_c172_glb.py`), used
+  when the C182 is not installed or with `ZV_AIRCRAFT=c172p`.
 
 ## License
 
@@ -183,6 +189,7 @@ conditions.
 | JSBSim aircraft, engine and systems data (`assets/jsbsim`) | LGPL-2.1-or-later, see [assets/jsbsim/README.md](assets/jsbsim/README.md) |
 | Bevy and other Rust dependencies | mostly MIT OR Apache-2.0, see `Cargo.lock` |
 | Barlow Condensed font (`assets/fonts`) | SIL Open Font License 1.1, see [assets/fonts/OFL.txt](assets/fonts/OFL.txt) |
+| Cessna 182 Skylane model (`assets/aircraft/c182`), by VTX | CC BY-NC-SA 4.0, non-commercial only: leave it out of commercial builds, see [its notice](assets/aircraft/c182/LICENSE.md) |
 
 JSBSim is linked statically. This complies with the LGPL because the complete
 source is available here, so anyone can rebuild against a modified JSBSim.

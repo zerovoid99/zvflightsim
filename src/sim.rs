@@ -110,9 +110,13 @@ pub fn start_controls(init: &InitialState) -> crate::fdm::Controls {
     c
 }
 
-/// Aircraft to fly: `ZV_AIRCRAFT` or the C172P.
-fn aircraft_id() -> String {
-    std::env::var("ZV_AIRCRAFT").unwrap_or_else(|_| "c172p".into())
+/// Aircraft to fly: `ZV_AIRCRAFT`, else the C182 when its model is
+/// installed, else the C172P.
+pub fn aircraft_id() -> String {
+    std::env::var("ZV_AIRCRAFT").unwrap_or_else(|_| {
+        let c182 = crate::paths::assets_dir().join("aircraft/c182/aircraft.toml");
+        if c182.is_file() { "c182".into() } else { "c172p".into() }
+    })
 }
 
 pub fn setup_sim(

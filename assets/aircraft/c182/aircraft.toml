@@ -1,0 +1,98 @@
+# Cessna 182 Skylane. Visual model: "Cessna 182 Skylane" by VTX
+# (https://sketchfab.com/3d-models/cessna-182-skylane-2dde31b1aa8f484f96bb7ee9d9c5ad26),
+# CC BY-NC-SA 4.0, converted by tools/import_c182.py; see LICENSE.md here.
+name = "Cessna 182 Skylane"
+# No C182 flight model is bundled: it flies with the C172P's. The model is
+# aligned to the C172P's CG and gear contact points.
+fdm = "c172p"
+model = "aircraft/c182/c182.glb"
+model_offset = [0.0, 0.0, 0.0]
+model_scale = 1.0
+# Pilot's eye relative to the JSBSim eyepoint (body frame: x fwd, y right,
+# z down): left seat, a little above the glareshield.
+eye_offset = [-0.33, -0.26, -0.21]
+
+# Live gauges on the pilot's primary flight display (the model's G1000
+# screens are blank).
+[panel]
+center = [0.455, -0.25, -0.281]
+size = [0.285, 0.19]
+tilt_deg = 7.0
+
+# Bone frames from the import: x right, y forward, z up. JSBSim signs:
+# ailerons, elevator and flaps positive = trailing edge down; rudder
+# positive = trailing edge right.
+
+[[animate]]
+node = "Propeller"
+source = "propeller"
+axis = [0.0, 1.0, 0.0]
+
+[[animate]]
+node = "AileronLeft"
+source = "aileron_left"
+axis = [1.0, 0.0, 0.0]
+
+[[animate]]
+node = "AileronRight"
+source = "aileron_right"
+axis = [1.0, 0.0, 0.0]
+
+[[animate]]
+node = "ElevatorLeft"
+source = "elevator"
+axis = [1.0, 0.0, 0.0]
+
+[[animate]]
+node = "ElevatorRight"
+source = "elevator"
+axis = [1.0, 0.0, 0.0]
+
+[[animate]]
+node = "Rudder"
+source = "rudder"
+axis = [0.0, 0.0, 1.0]
+
+# The flap bones are turned a quarter turn about the vertical, so their
+# hinge is the local y axis (pointing right on the left wing, left on the
+# right wing).
+[[animate]]
+node = "FlapLeft"
+source = "flaps"
+axis = [0.0, 1.0, 0.0]
+
+[[animate]]
+node = "FlapRight"
+source = "flaps"
+axis = [0.0, 1.0, 0.0]
+scale = -1.0
+
+# Control wheel: slides forward when pushed, turns clockwise (as the pilot
+# sees it) for right aileron.
+[[animate]]
+node = "Yoke"
+source = "stick_pitch"
+mode = "translate"
+axis = [0.0, 1.0, 0.0]
+scale = 0.07
+
+[[animate]]
+node = "Yoke"
+source = "stick_roll"
+axis = [0.0, 1.0, 0.0]
+scale = 1.2
+
+# Propeller blur: above ~400 RPM (42 rad/s) show the disc, hide the blades.
+[[animate]]
+node = "PropDisc"
+source = "propeller"
+mode = "visible_above"
+axis = [0.0, 1.0, 0.0]
+scale = 42.0
+
+[[animate]]
+node = "PropBlades"
+source = "propeller"
+mode = "visible_below"
+axis = [0.0, 1.0, 0.0]
+scale = 42.0

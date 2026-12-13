@@ -324,7 +324,7 @@ fn top_bar(root: &mut ChildSpawnerCommands, a: &MenuAssets, start: &StartLocatio
             })
             .with_children(|who| {
                 who.spawn((a.text("CAPTAIN", Weight::SemiBold, 2.0, INK), LetterSpacing::Px(1.5)));
-                let aircraft = std::env::var("ZV_AIRCRAFT").unwrap_or_else(|_| "c172p".into()).to_uppercase();
+                let aircraft = crate::sim::aircraft_id().to_uppercase();
                 who.spawn(a.text(format!("{aircraft}  ·  {}", start.airport), Weight::Medium, 1.6, INK_SOFT));
             });
         });
