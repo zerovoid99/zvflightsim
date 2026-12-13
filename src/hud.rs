@@ -44,32 +44,30 @@ fn spawn_hud(mut commands: Commands) {
             ..default()
         },
     ));
-    commands.spawn((
-        AttributionText,
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6)),
-        Node {
+    // Key help above the data attribution in one bottom column, so the
+    // attribution wraps inside the window instead of overlapping the help.
+    commands
+        .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: px(4.0),
-            right: px(8.0),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        Text::new(HELP),
-        font,
-        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.75)),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: px(12.0),
+            bottom: px(6.0),
             left: px(12.0),
+            right: px(12.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(6.0),
             ..default()
-        },
-    ));
+        })
+        .with_children(|col| {
+            col.spawn((Text::new(HELP), font, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.75))));
+            col.spawn((
+                AttributionText,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(11.0),
+                    ..default()
+                },
+                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6)),
+            ));
+        });
 }
 
 /// Angles are in degrees; the default font has no ° glyph.
