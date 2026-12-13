@@ -43,10 +43,11 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudState>()
-            .add_systems(Startup, spawn_hud)
+            .init_resource::<HudIcons>()
             .add_systems(
                 Update,
                 (
+                    build_hud,
                     show_in_flight,
                     help_key,
                     update_readouts,
@@ -126,23 +127,118 @@ struct ThrottleHandle;
 #[derive(Component)]
 struct RudderPointer;
 
-/// Built once; the HUD is hidden, not despawned, outside flight.
-fn spawn_hud(mut commands: Commands, fonts: Res<UiFonts>, mut images: ResMut<Assets<Image>>) {
-    let f = fonts.clone();
-    let left_icons = [
-        (HudAction::Menu, images.add(icons::menu_bars())),
-        (HudAction::Camera, images.add(icons::camera())),
-        (HudAction::Instruments, images.add(icons::gauge())),
-        (HudAction::Help, images.add(icons::help())),
-    ];
-    let right_icons = [
-        (HudAction::Pause, images.add(icons::pause())),
-        (HudAction::Reset, images.add(icons::reset())),
-    ];
+/// Size of one HUD unit, logical pixels: a hundredth of the window height,
+/// kept between these bounds so the HUD stays readable on small windows and
+/// does not grow huge on large ones.
+const UNIT_MIN_PX: f32 = 6.4;
+const UNIT_MAX_PX: f32 = 12.6;
+/// Smallest text drawn, logical pixels.
+const TEXT_MIN_PX: f32 = 10.0;
+/// Window width, in units, below which the data bar no longer fits between
+/// the corner buttons and moves up into its own row.
+const STACK_BELOW_UNITS: f32 = 172.0;
+/// Window height, in units, below which the throttle lever gets shorter.
+const SHORT_BELOW_UNITS: f32 = 84.0;
+
+/// Sizes and layout mode for one window size.
+#[derive(Clone, Copy, PartialEq)]
+struct Layout {
+    unit: f32,
+    /// Data bar in its own row above the corner buttons.
+    stacked: bool,
+    short: bool,
+}
+
+impl Layout {
+    fn for_window(width: f32, height: f32) -> Self {
+        let unit = (height / 100.0).clamp(UNIT_MIN_PX, UNIT_MAX_PX);
+        // Whole pixels per tenth of a unit keep borders crisp.
+        let unit = (unit * 10.0).round() / 10.0;
+        Self {
+            unit,
+            stacked: width / unit < STACK_BELOW_UNITS,
+            short: height / unit < SHORT_BELOW_UNITS,
+        }
+    }
+}
+
+/// Fonts and the layout, handed to every part of the HUD as it is built.
+struct Kit {
+    fonts: UiFonts,
+    layout: Layout,
+}
+
+impl Kit {
+    fn u(&self, units: f32) -> Val {
+        Val::Px((units * self.layout.unit).round())
+    }
+
+    fn text(&self, s: impl Into<String>, weight: Weight, size: f32, color: Color) -> impl Bundle {
+        let mut font = self.fonts.font(weight, 1.0);
+        font.font_size = FontSize::Px((size * self.layout.unit).max(TEXT_MIN_PX).round());
+        (Text::new(s), font, TextColor(color))
+    }
+}
+
+#[derive(Resource)]
+struct HudIcons {
+    left: [(HudAction, Handle<Image>); 4],
+    right: [(HudAction, Handle<Image>); 2],
+}
+
+impl FromWorld for HudIcons {
+    fn from_world(world: &mut World) -> Self {
+        let mut images = world.resource_mut::<Assets<Image>>();
+        Self {
+            left: [
+                (HudAction::Menu, images.add(icons::menu_bars())),
+                (HudAction::Camera, images.add(icons::camera())),
+                (HudAction::Instruments, images.add(icons::gauge())),
+                (HudAction::Help, images.add(icons::help())),
+            ],
+            right: [
+                (HudAction::Pause, images.add(icons::pause())),
+                (HudAction::Reset, images.add(icons::reset())),
+            ],
+        }
+    }
+}
+
+/// Every top-level HUD entity, despawned when the HUD is rebuilt.
+#[derive(Component)]
+struct HudPart;
+
+/// Builds the HUD for the window size, and again whenever the size moves
+/// it to another layout. Live values fill in on the next update.
+fn build_hud(
+    mut commands: Commands,
+    fonts: Res<UiFonts>,
+    icons: Res<HudIcons>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    parts: Query<Entity, With<HudPart>>,
+    mut built: Local<Option<Layout>>,
+) {
+    let Ok(window) = windows.single() else { return };
+    if window.height() < 1.0 || window.width() < 1.0 {
+        return;
+    }
+    let layout = Layout::for_window(window.width(), window.height());
+    if *built == Some(layout) {
+        return;
+    }
+    *built = Some(layout);
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    let k = &Kit {
+        fonts: fonts.clone(),
+        layout,
+    };
 
     commands
         .spawn((
             HudRoot,
+            HudPart,
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100.0),
@@ -153,29 +249,28 @@ fn spawn_hud(mut commands: Commands, fonts: Res<UiFonts>, mut images: ResMut<Ass
             Visibility::Hidden,
         ))
         .with_children(|root| {
-            data_card(root, &f);
-            throttle(root, &f);
-            switches(root, &f);
-            weather_box(root, &f);
-            rudder(root, &f);
-            data_bar(root, &f);
-            icon_row(root, &left_icons, true);
-            icon_row(root, &right_icons, false);
-            banner(root, &f);
-            help_panel(root, &f);
+            data_card(root, k);
+            throttle(root, k);
+            switches(root, k);
+            weather_box(root, k);
+            rudder(root, k);
+            data_bar(root, k);
+            icon_row(root, k, &icons.left, true);
+            icon_row(root, k, &icons.right, false);
+            banner(root, k);
+            help_panel(root, k);
         });
 
     commands.spawn((
         AttributionText,
-        Text::new(""),
-        f.font(Weight::Regular, 1.25),
-        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.55)),
+        HudPart,
+        k.text("", Weight::Regular, 1.2, Color::srgba(1.0, 1.0, 1.0, 0.55)),
         TextLayout::justify(Justify::Center),
         Node {
             position_type: PositionType::Absolute,
-            bottom: vh(0.4),
-            left: vw(20.0),
-            right: vw(20.0),
+            bottom: k.u(0.4),
+            left: k.u(1.0),
+            right: k.u(1.0),
             ..default()
         },
         Pickable::IGNORE,
@@ -186,119 +281,121 @@ fn glass(node: Node) -> impl Bundle {
     (node, BackgroundColor(HUD_GLASS), BorderColor::all(LINE))
 }
 
-fn readout(f: &UiFonts, which: Readout, weight: Weight, size: f32, color: Color) -> impl Bundle {
-    (which, f.text("", weight, size, color), Pickable::IGNORE)
+fn readout(k: &Kit, which: Readout, weight: Weight, size: f32, color: Color) -> impl Bundle {
+    (which, k.text("", weight, size, color), Pickable::IGNORE)
 }
 
-fn label(f: &UiFonts, s: &str, size: f32, color: Color) -> impl Bundle {
+fn label(k: &Kit, s: &str, size: f32, color: Color) -> impl Bundle {
     (
-        f.text(s, Weight::SemiBold, size, color),
+        k.text(s, Weight::SemiBold, size, color),
         LetterSpacing::Px(1.5),
         TextLayout::justify(Justify::Center),
         Pickable::IGNORE,
     )
 }
 
-fn tile(width: f32, height: f32) -> Node {
+fn tile(k: &Kit, width: f32, height: f32) -> Node {
     Node {
-        width: vh(width),
-        height: vh(height),
+        width: k.u(width),
+        // Grows when the smallest text size makes the content taller.
+        min_height: k.u(height),
+        padding: UiRect::vertical(k.u(0.5)),
         flex_direction: FlexDirection::Column,
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
-        row_gap: vh(0.4),
+        row_gap: k.u(0.4),
         border: UiRect::all(px(1)),
-        border_radius: BorderRadius::all(vh(0.6)),
+        border_radius: BorderRadius::all(k.u(0.6)),
         ..default()
     }
 }
 
 /// Aircraft, height above ground and heading in an amber card, with the
 /// start runway under it.
-fn data_card(root: &mut ChildSpawnerCommands, f: &UiFonts) {
+fn data_card(root: &mut ChildSpawnerCommands, k: &Kit) {
     root.spawn(Node {
         position_type: PositionType::Absolute,
-        top: vh(1.6),
-        left: vh(1.6),
+        top: k.u(1.6),
+        left: k.u(1.6),
         flex_direction: FlexDirection::Column,
-        row_gap: vh(1.2),
+        row_gap: k.u(1.2),
         align_items: AlignItems::FlexStart,
         ..default()
     })
     .with_children(|col| {
         col.spawn((
             Node {
-                width: vh(17.0),
-                padding: UiRect::all(vh(1.2)),
+                width: k.u(17.0),
+                padding: UiRect::all(k.u(1.2)),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(vh(0.8)),
+                border_radius: BorderRadius::all(k.u(0.8)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.82)),
             BorderColor::all(AMBER.with_alpha(0.3)),
         ))
         .with_children(|card| {
-            card.spawn(readout(f, Readout::Aircraft, Weight::SemiBold, 2.2, AMBER));
-            card.spawn(readout(f, Readout::Agl, Weight::Display, 5.2, AMBER));
-            card.spawn(label(f, "FT ABOVE GROUND", 1.3, AMBER.with_alpha(0.7)));
+            card.spawn(readout(k, Readout::Aircraft, Weight::SemiBold, 2.2, AMBER));
+            card.spawn(readout(k, Readout::Agl, Weight::Display, 5.2, AMBER));
+            card.spawn(label(k, "FT ABOVE GROUND", 1.3, AMBER.with_alpha(0.7)));
             card.spawn((
                 Node {
                     width: percent(100.0),
                     height: px(1),
-                    margin: UiRect::vertical(vh(0.8)),
+                    margin: UiRect::vertical(k.u(0.8)),
                     ..default()
                 },
                 BackgroundColor(AMBER.with_alpha(0.25)),
             ));
-            card.spawn(readout(f, Readout::Heading, Weight::SemiBold, 2.4, AMBER));
+            card.spawn(readout(k, Readout::Heading, Weight::SemiBold, 2.4, AMBER));
         });
         col.spawn((
             Node {
-                padding: UiRect::axes(vh(1.0), vh(0.3)),
-                border_radius: BorderRadius::all(vh(0.4)),
+                padding: UiRect::axes(k.u(1.0), k.u(0.3)),
+                border_radius: BorderRadius::all(k.u(0.4)),
                 ..default()
             },
             BackgroundColor(Color::srgb(1.0, 0.84, 0.16)),
         ))
         .with_children(|b| {
-            b.spawn(readout(f, Readout::Runway, Weight::Display, 2.6, Color::srgb(0.06, 0.06, 0.06)));
+            b.spawn(readout(k, Readout::Runway, Weight::Display, 2.6, Color::srgb(0.06, 0.06, 0.06)));
         });
     });
 }
 
 /// Draggable throttle lever with the trim read out under it.
-fn throttle(root: &mut ChildSpawnerCommands, f: &UiFonts) {
+fn throttle(root: &mut ChildSpawnerCommands, k: &Kit) {
     root.spawn(Node {
         position_type: PositionType::Absolute,
-        left: vh(1.6),
-        bottom: vh(10.5),
+        left: k.u(1.6),
+        bottom: k.u(10.5),
         flex_direction: FlexDirection::Column,
         align_items: AlignItems::Center,
-        row_gap: vh(0.6),
+        row_gap: k.u(0.6),
         ..default()
     })
     .with_children(|col| {
         col.spawn(glass(Node {
-            width: vh(7.5),
-            padding: UiRect::all(vh(0.8)),
+            width: k.u(7.5),
+            padding: UiRect::all(k.u(0.8)),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: vh(1.2),
+            row_gap: k.u(1.2),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(vh(0.8)),
+            border_radius: BorderRadius::all(k.u(0.8)),
             ..default()
         }))
         .with_children(|panel| {
-            panel.spawn(label(f, "THR", 1.5, INK_SOFT));
+            panel.spawn(label(k, "THR", 1.5, INK_SOFT));
             panel
                 .spawn((
                     ThrottleTrack,
                     Node {
-                        width: vh(3.2),
-                        height: vh(22.0),
-                        border_radius: BorderRadius::all(vh(0.5)),
+                        width: k.u(3.2),
+                        height: k.u(if k.layout.short { 15.0 } else { 22.0 }),
+                        border_radius: BorderRadius::all(k.u(0.5)),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
@@ -314,7 +411,7 @@ fn throttle(root: &mut ChildSpawnerCommands, f: &UiFonts) {
                             left: px(0),
                             right: px(0),
                             height: percent(0.0),
-                            border_radius: BorderRadius::all(vh(0.5)),
+                            border_radius: BorderRadius::all(k.u(0.5)),
                             ..default()
                         },
                         BackgroundColor(ACCENT.with_alpha(0.55)),
@@ -325,12 +422,12 @@ fn throttle(root: &mut ChildSpawnerCommands, f: &UiFonts) {
                         Node {
                             position_type: PositionType::Absolute,
                             bottom: percent(0.0),
-                            left: vh(-0.9),
-                            width: vh(5.0),
-                            height: vh(2.0),
-                            margin: UiRect::bottom(vh(-1.0)),
+                            left: k.u(-0.9),
+                            width: k.u(5.0),
+                            height: k.u(2.0),
+                            margin: UiRect::bottom(k.u(-1.0)),
                             border: UiRect::all(px(1)),
-                            border_radius: BorderRadius::all(vh(0.4)),
+                            border_radius: BorderRadius::all(k.u(0.4)),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.12, 0.13, 0.15)),
@@ -338,48 +435,48 @@ fn throttle(root: &mut ChildSpawnerCommands, f: &UiFonts) {
                         Pickable::IGNORE,
                     ));
                 });
-            panel.spawn(readout(f, Readout::Throttle, Weight::SemiBold, 2.2, INK));
+            panel.spawn(readout(k, Readout::Throttle, Weight::SemiBold, 2.2, INK));
         });
-        col.spawn(readout(f, Readout::Trim, Weight::Medium, 1.5, INK_SOFT));
+        col.spawn(readout(k, Readout::Trim, Weight::Medium, 1.5, INK_SOFT));
     });
 }
 
-fn switch(col: &mut ChildSpawnerCommands, f: &UiFonts, action: HudAction, title: &str, value: Option<Readout>) {
+fn switch(col: &mut ChildSpawnerCommands, k: &Kit, action: HudAction, title: &str, value: Option<Readout>) {
     let look = if action == HudAction::Caution { Look::Caution } else { Look::Switch };
-    col.spawn(button(look, tile(12.5, 6.0))).insert(action).with_children(|b| {
-        b.spawn(label(f, title, 1.6, INK));
+    col.spawn(button(look, tile(k, 12.5, 6.0))).insert(action).with_children(|b| {
+        b.spawn(label(k, title, 1.6, INK));
         if let Some(r) = value {
-            b.spawn(readout(f, r, Weight::SemiBold, 1.6, INK_SOFT));
+            b.spawn(readout(k, r, Weight::SemiBold, 1.6, INK_SOFT));
         }
     });
 }
 
 /// Aircraft switches down the right edge.
-fn switches(root: &mut ChildSpawnerCommands, f: &UiFonts) {
+fn switches(root: &mut ChildSpawnerCommands, k: &Kit) {
     root.spawn(Node {
         position_type: PositionType::Absolute,
-        right: vh(1.6),
-        top: vh(13.5),
+        right: k.u(1.6),
+        top: k.u(13.5),
         flex_direction: FlexDirection::Column,
-        row_gap: vh(1.0),
+        row_gap: k.u(1.0),
         ..default()
     })
     .with_children(|col| {
-        switch(col, f, HudAction::Caution, "MASTER CAUTION", Some(Readout::CautionText));
-        switch(col, f, HudAction::Flaps, "FLAPS", Some(Readout::FlapsValue));
+        switch(col, k, HudAction::Caution, "MASTER CAUTION", Some(Readout::CautionText));
+        switch(col, k, HudAction::Flaps, "FLAPS", Some(Readout::FlapsValue));
         // Fixed gear: a status tile with three green lights.
-        col.spawn(glass(tile(12.5, 6.0))).with_children(|b| {
-            b.spawn(label(f, "GEAR", 1.6, INK));
+        col.spawn(glass(tile(k, 12.5, 6.0))).with_children(|b| {
+            b.spawn(label(k, "GEAR", 1.6, INK));
             b.spawn(Node {
-                column_gap: vh(0.6),
+                column_gap: k.u(0.6),
                 ..default()
             })
             .with_children(|dots| {
                 for _ in 0..3 {
                     dots.spawn((
                         Node {
-                            width: vh(0.9),
-                            height: vh(0.9),
+                            width: k.u(0.9),
+                            height: k.u(0.9),
                             border_radius: BorderRadius::MAX,
                             ..default()
                         },
@@ -388,45 +485,45 @@ fn switches(root: &mut ChildSpawnerCommands, f: &UiFonts) {
                 }
             });
         });
-        switch(col, f, HudAction::ParkingBrake, "PARKING BRAKE", None);
-        switch(col, f, HudAction::Instruments, "INSTRUMENTS", None);
+        switch(col, k, HudAction::ParkingBrake, "PARKING BRAKE", None);
+        switch(col, k, HudAction::Instruments, "INSTRUMENTS", None);
     });
 }
 
 /// Weather station and pressure; a click fetches the report again.
-fn weather_box(root: &mut ChildSpawnerCommands, f: &UiFonts) {
-    let mut node = tile(12.5, 9.5);
+fn weather_box(root: &mut ChildSpawnerCommands, k: &Kit) {
+    let mut node = tile(k, 12.5, 9.5);
     node.position_type = PositionType::Absolute;
-    node.right = vh(1.6);
-    node.top = vh(1.6);
+    node.right = k.u(1.6);
+    node.top = k.u(1.6);
     root.spawn(button(Look::Switch, node)).insert(HudAction::Weather).with_children(|b| {
-        b.spawn(label(f, "WEATHER", 1.5, INK_SOFT));
-        b.spawn(readout(f, Readout::WxStation, Weight::SemiBold, 2.4, DATA_GREEN));
-        b.spawn(readout(f, Readout::WxLine, Weight::Medium, 1.5, DATA_GREEN));
+        b.spawn(label(k, "WEATHER", 1.5, INK_SOFT));
+        b.spawn(readout(k, Readout::WxStation, Weight::SemiBold, 2.4, DATA_GREEN));
+        b.spawn(readout(k, Readout::WxLine, Weight::Medium, 1.5, DATA_GREEN));
     });
 }
 
 /// Rudder pedal position.
-fn rudder(root: &mut ChildSpawnerCommands, f: &UiFonts) {
+fn rudder(root: &mut ChildSpawnerCommands, k: &Kit) {
     root.spawn(glass(Node {
         position_type: PositionType::Absolute,
-        right: vh(1.6),
-        bottom: vh(10.5),
-        width: vh(12.5),
-        padding: UiRect::all(vh(0.8)),
+        right: k.u(1.6),
+        bottom: k.u(10.5),
+        width: k.u(12.5),
+        padding: UiRect::all(k.u(0.8)),
         flex_direction: FlexDirection::Column,
         align_items: AlignItems::Center,
-        row_gap: vh(0.6),
+        row_gap: k.u(0.6),
         border: UiRect::all(px(1)),
-        border_radius: BorderRadius::all(vh(0.6)),
+        border_radius: BorderRadius::all(k.u(0.6)),
         ..default()
     }))
     .with_children(|b| {
-        b.spawn(label(f, "RUDDER", 1.4, INK_SOFT));
+        b.spawn(label(k, "RUDDER", 1.4, INK_SOFT));
         b.spawn((
             Node {
                 width: percent(100.0),
-                height: vh(1.0),
+                height: k.u(1.0),
                 border_radius: BorderRadius::MAX,
                 justify_content: JustifyContent::Center,
                 ..default()
@@ -447,9 +544,9 @@ fn rudder(root: &mut ChildSpawnerCommands, f: &UiFonts) {
                 Node {
                     position_type: PositionType::Absolute,
                     left: percent(50.0),
-                    width: vh(1.0),
-                    height: vh(1.0),
-                    margin: UiRect::left(vh(-0.5)),
+                    width: k.u(1.0),
+                    height: k.u(1.0),
+                    margin: UiRect::left(k.u(-0.5)),
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
@@ -460,7 +557,7 @@ fn rudder(root: &mut ChildSpawnerCommands, f: &UiFonts) {
 }
 
 /// Flight data along the bottom edge.
-fn data_bar(root: &mut ChildSpawnerCommands, f: &UiFonts) {
+fn data_bar(root: &mut ChildSpawnerCommands, k: &Kit) {
     let cells = [
         (Readout::Wind, "WIND"),
         (Readout::Ias, "IAS"),
@@ -470,12 +567,19 @@ fn data_bar(root: &mut ChildSpawnerCommands, f: &UiFonts) {
         (Readout::Fuel, "FUEL"),
         (Readout::FlightTime, "FLIGHT TIME"),
     ];
+    // Narrow windows: the bar goes up above the corner buttons, between the
+    // throttle and the rudder indicator, and wraps if it must.
+    let (bottom, left, right) = if k.layout.stacked {
+        (k.u(9.0), k.u(10.5), k.u(15.5))
+    } else {
+        (k.u(2.4), px(0), px(0))
+    };
     root.spawn((
         Node {
             position_type: PositionType::Absolute,
-            bottom: vh(2.4),
-            left: px(0),
-            right: px(0),
+            bottom,
+            left,
+            right,
             justify_content: JustifyContent::Center,
             ..default()
         },
@@ -483,17 +587,20 @@ fn data_bar(root: &mut ChildSpawnerCommands, f: &UiFonts) {
     ))
     .with_children(|row| {
         row.spawn(glass(Node {
-            padding: UiRect::axes(vh(1.0), vh(0.6)),
+            flex_wrap: FlexWrap::Wrap,
+            justify_content: JustifyContent::Center,
+            row_gap: k.u(0.6),
+            padding: UiRect::axes(k.u(1.0), k.u(0.6)),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(vh(0.6)),
+            border_radius: BorderRadius::all(k.u(0.6)),
             ..default()
         }))
         .with_children(|bar| {
             for (i, (r, name)) in cells.into_iter().enumerate() {
                 bar.spawn((
                     Node {
-                        min_width: vh(12.0),
-                        padding: UiRect::horizontal(vh(1.0)),
+                        min_width: k.u(12.0),
+                        padding: UiRect::horizontal(k.u(1.0)),
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
                         border: UiRect::left(if i == 0 { px(0) } else { px(1) }),
@@ -502,34 +609,34 @@ fn data_bar(root: &mut ChildSpawnerCommands, f: &UiFonts) {
                     BorderColor::all(LINE),
                 ))
                 .with_children(|cell| {
-                    cell.spawn(readout(f, r, Weight::SemiBold, 2.5, DATA_GREEN));
-                    cell.spawn(label(f, name, 1.3, INK_FAINT));
+                    cell.spawn(readout(k, r, Weight::SemiBold, 2.5, DATA_GREEN));
+                    cell.spawn(label(k, name, 1.3, INK_FAINT));
                 });
             }
         });
     });
 }
 
-fn icon_row(root: &mut ChildSpawnerCommands, icons: &[(HudAction, Handle<Image>)], left: bool) {
+fn icon_row(root: &mut ChildSpawnerCommands, k: &Kit, icons: &[(HudAction, Handle<Image>)], left: bool) {
     let mut node = Node {
         position_type: PositionType::Absolute,
-        bottom: vh(2.4),
-        column_gap: vh(0.8),
+        bottom: k.u(2.4),
+        column_gap: k.u(0.8),
         ..default()
     };
     if left {
-        node.left = vh(11.0);
+        node.left = k.u(11.0);
     } else {
-        node.right = vh(16.0);
+        node.right = k.u(16.0);
     }
     root.spawn(node).with_children(|row| {
         for (action, image) in icons {
-            row.spawn(button(Look::Switch, tile(5.4, 5.4))).insert(*action).with_children(|b| {
+            row.spawn(button(Look::Switch, tile(k, 5.4, 5.4))).insert(*action).with_children(|b| {
                 b.spawn((
                     ImageNode::new(image.clone()),
                     Node {
-                        width: vh(3.0),
-                        height: vh(3.0),
+                        width: k.u(3.0),
+                        height: k.u(3.0),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -540,11 +647,11 @@ fn icon_row(root: &mut ChildSpawnerCommands, icons: &[(HudAction, Handle<Image>)
 }
 
 /// Pause, flight model errors and scenery loading, top centre.
-fn banner(root: &mut ChildSpawnerCommands, f: &UiFonts) {
+fn banner(root: &mut ChildSpawnerCommands, k: &Kit) {
     root.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: vh(2.0),
+            top: k.u(2.0),
             left: vw(25.0),
             right: vw(25.0),
             justify_content: JustifyContent::Center,
@@ -554,7 +661,7 @@ fn banner(root: &mut ChildSpawnerCommands, f: &UiFonts) {
     ))
     .with_children(|row| {
         row.spawn((
-            readout(f, Readout::Banner, Weight::SemiBold, 1.7, INK),
+            readout(k, Readout::Banner, Weight::SemiBold, 1.7, INK),
             LetterSpacing::Px(2.0),
             TextLayout::justify(Justify::Center),
             TextShadow {
@@ -565,12 +672,12 @@ fn banner(root: &mut ChildSpawnerCommands, f: &UiFonts) {
     });
 }
 
-fn help_panel(root: &mut ChildSpawnerCommands, f: &UiFonts) {
+fn help_panel(root: &mut ChildSpawnerCommands, k: &Kit) {
     root.spawn((
         HelpPanel,
         Node {
             position_type: PositionType::Absolute,
-            bottom: vh(11.5),
+            bottom: k.u(if k.layout.stacked { 17.5 } else { 11.5 }),
             left: px(0),
             right: px(0),
             justify_content: JustifyContent::Center,
@@ -581,14 +688,14 @@ fn help_panel(root: &mut ChildSpawnerCommands, f: &UiFonts) {
     ))
     .with_children(|row| {
         row.spawn(glass(Node {
-            padding: UiRect::axes(vh(1.6), vh(1.0)),
+            padding: UiRect::axes(k.u(1.6), k.u(1.0)),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(vh(0.6)),
+            border_radius: BorderRadius::all(k.u(0.6)),
             ..default()
         }))
         .with_children(|p| {
             p.spawn((
-                f.text(format!("{HELP}\nEsc menu   M mute   middle click reset view"), Weight::Medium, 1.8, INK_SOFT),
+                k.text(format!("{HELP}\nEsc menu   M mute   middle click reset view"), Weight::Medium, 1.8, INK_SOFT),
                 TextLayout::justify(Justify::Center),
                 Pickable::IGNORE,
             ));

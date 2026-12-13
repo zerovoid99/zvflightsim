@@ -59,6 +59,13 @@ fn main() {
                         // Shown by `startup::StartupPlugin` once the first
                         // complete frame is ready.
                         visible: false,
+                        resolution: window_size(),
+                        // Below this the HUD no longer fits around the view.
+                        resize_constraints: bevy::window::WindowResizeConstraints {
+                            min_width: 800.0,
+                            min_height: 500.0,
+                            ..default()
+                        },
                         ..default()
                     }),
                     ..default()
@@ -134,3 +141,16 @@ fn aim_sun(start: Res<StartLocation>, mut sun: Query<&mut Transform, With<Direct
     }
 }
 
+/// `ZV_WINDOW=<width>x<height>` sets the window size in logical pixels
+/// (handy to check the interface at other sizes); default 1280x720.
+fn window_size() -> bevy::window::WindowResolution {
+    std::env::var("ZV_WINDOW")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once(['x', 'X'])?;
+            Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
+        })
+        .filter(|&(w, h)| (800..=7680).contains(&w) && (500..=4320).contains(&h))
+        .map(|(w, h)| bevy::window::WindowResolution::new(w, h))
+        .unwrap_or_default()
+}

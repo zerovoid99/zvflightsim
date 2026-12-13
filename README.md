@@ -39,6 +39,7 @@ Environment options:
 | `ZV_VIEW=yaw,pitch` | initial head direction in degrees (e.g. `-60,-10`) |
 | `ZV_MUTE=1` | start with sound muted |
 | `ZV_MENU=off` | skip the main menu and fly straight away |
+| `ZV_WINDOW=<w>x<h>` | window size in logical pixels (default 1280x720, at least 800x500) |
 | `ZV_DATA_DIR` / `ZV_CONFIG_DIR` / `ZV_CACHE_DIR` | override the assets / config / download cache directories |
 
 ## Controls
