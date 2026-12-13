@@ -78,6 +78,23 @@ class Mesh:
         mirrored = add(centre, sub(centre, viewer))
         self.quad(a, b, c, d, mirrored)
 
+    def smooth(self, max_angle_deg=40.0):
+        """Average normals across faces that share a vertex position and
+        meet at less than `max_angle_deg`; sharper creases stay hard."""
+        limit = math.cos(math.radians(max_angle_deg))
+        face = list(self.nrm)
+        groups = {}
+        for i, p in enumerate(self.pos):
+            groups.setdefault(tuple(round(c, 5) for c in p), []).append(i)
+        for members in groups.values():
+            for i in members:
+                acc = (0.0, 0.0, 0.0)
+                for j in members:
+                    if dot(face[i], face[j]) >= limit:
+                        acc = add(acc, face[j])
+                self.nrm[i] = norm(acc)
+        return self
+
     def offset(self, origin):
         """Re-express vertices relative to `origin` (a hinge point)."""
         o = to_gltf(origin)
@@ -105,16 +122,23 @@ def loft(mesh, sections, cap=True):
     return mesh
 
 
-def fuselage_section(fwd, half_w, top, bottom, chamfer=0.35):
-    """Rectangular section with chamfered corners, 8 points."""
+def fuselage_section(fwd, half_w, top, bottom, rounding=0.35, arc=4):
+    """Rectangular section with elliptically rounded corners: flat sides,
+    roof and belly joined by `arc` segments per corner."""
     h = top - bottom
-    cw, ch = half_w * chamfer, h * chamfer * 0.6
-    return [
-        (fwd, -half_w + cw, top), (fwd, half_w - cw, top),
-        (fwd, half_w, top - ch), (fwd, half_w, bottom + ch),
-        (fwd, half_w - cw, bottom), (fwd, -half_w + cw, bottom),
-        (fwd, -half_w, bottom + ch), (fwd, -half_w, top - ch),
-    ]
+    cw, ch = half_w * rounding, h * rounding * 0.6
+    corners = (
+        ((half_w - cw, top - ch), 90.0),     # top right
+        ((half_w - cw, bottom + ch), 0.0),   # bottom right
+        ((-half_w + cw, bottom + ch), -90.0),  # bottom left
+        ((-half_w + cw, top - ch), 180.0),   # top left
+    )
+    out = []
+    for (cy, cz), start in corners:
+        for k in range(arc + 1):
+            a = math.radians(start - 90.0 * k / arc)
+            out.append((fwd, cy + cw * math.cos(a), cz + ch * math.sin(a)))
+    return out
 
 
 def airfoil(le_fwd, chord, right, up, thick, start=0.0, end=1.0):
@@ -341,7 +365,7 @@ def build():
         fuselage_section(-4.20, 0.20, 0.62, 0.12),
         fuselage_section(-5.75, 0.10, 0.58, 0.32),
     ])
-    nodes.append(("Fuselage", fus, None))
+    nodes.append(("Fuselage", fus.smooth(), None))
 
     # Windows: windscreen and side windows as thin dark panels.
     glass = Mesh(GLASS)
@@ -361,16 +385,16 @@ def build():
         loft(wing, wing_slices(side, 5.25, HALF_SPAN, 0.72, 1.0, steps=1))
         # Struts from the lower fuselage to the wing.
         box_along(wing, (0.15, side * 0.50, -0.40), (0.0, side * 2.65, wing_up(2.65) - 0.02), 0.09, 0.035)
-    nodes.append(("Wing", wing, None))
+    nodes.append(("Wing", wing.smooth(50.0), None))
 
     # Hinged surfaces (vertices relative to hinge line).
     for side, tag in ((-1, "Left"), (1, "Right")):
         flap = loft(Mesh(WHITE), wing_slices(side, 0.62, 3.0, 0.72, 1.0, steps=1))
         hp = hinge_point(side, 0.62, 3.0, 0.72)
-        nodes.append((f"Flap{tag}", flap.offset(hp), hp))
+        nodes.append((f"Flap{tag}", flap.smooth(50.0).offset(hp), hp))
         ail = loft(Mesh(WHITE), wing_slices(side, 3.0, 5.25, 0.72, 1.0, steps=1))
         hp = hinge_point(side, 3.0, 5.25, 0.72)
-        nodes.append((f"Aileron{tag}", ail.offset(hp), hp))
+        nodes.append((f"Aileron{tag}", ail.smooth(50.0).offset(hp), hp))
 
     # Horizontal tail: stabiliser + elevator (hinge at fwd -5.32).
     stab = Mesh(WHITE)
@@ -381,8 +405,8 @@ def build():
         e_secs = [airfoil(-5.32, 0.45 - 0.08 * (r / 1.7), side * r, 0.42, 0.05) for r in (0.08, 1.7)]
         loft(elev, e_secs)
     elev_hinge = (-5.32, 0.0, 0.42)
-    nodes.append(("Stabilizer", stab, None))
-    nodes.append(("Elevator", elev.offset(elev_hinge), elev_hinge))
+    nodes.append(("Stabilizer", stab.smooth(50.0), None))
+    nodes.append(("Elevator", elev.smooth(50.0).offset(elev_hinge), elev_hinge))
 
     # Vertical tail: fin + rudder (hinge at fwd -5.42).
     fin = Mesh(WHITE)
@@ -415,9 +439,9 @@ def build():
         disc.tri((hub[0] - 0.02, 0.0, hub[2]), p0, p1, (hub[0] - 1.0, 0.0, hub[2]))
     nodes.append(("PropDisc", disc.offset(hub), hub))
     spinner = Mesh(RED)
-    ring = lambda f, r: [(f, r * math.cos(2 * math.pi * k / 12), 0.14 + r * math.sin(2 * math.pi * k / 12)) for k in range(12)]
-    loft(spinner, [ring(2.20, 0.17), ring(2.38, 0.12), ring(2.50, 0.02)])
-    nodes.append(("Spinner", spinner, None))
+    ring = lambda f, r: [(f, r * math.cos(2 * math.pi * k / 20), 0.14 + r * math.sin(2 * math.pi * k / 20)) for k in range(20)]
+    loft(spinner, [ring(2.20, 0.17), ring(2.30, 0.16), ring(2.38, 0.13), ring(2.45, 0.08), ring(2.50, 0.02)])
+    nodes.append(("Spinner", spinner.smooth(50.0), None))
 
     # Landing gear.
     gear = Mesh(DARK)
@@ -430,13 +454,36 @@ def build():
     box_along(gear, (1.25, 0.0, -0.20), nose_axle, 0.06, 0.06)
     cylinder(tires, nose_axle, (0.0, 1.0, 0.0), 0.17, 0.11)
     nodes.append(("Gear", gear, None))
-    nodes.append(("Tires", tires, None))
+    nodes.append(("Tires", tires.smooth(40.0), None))
+
+    # Wheel fairings ("speed pants"), open at the bottom of each tyre.
+    pants = Mesh(WHITE)
+    for axle, k in (((-0.44, -1.09, GROUND + 0.20), 1.0), ((-0.44, 1.09, GROUND + 0.20), 1.0),
+                    ((1.21, 0.0, -1.42 + 0.17), 0.85)):
+        f, y, c = axle
+        profile = ((0.50, 0.03, 0.03, -0.05), (0.35, 0.10, 0.17, -0.15), (0.10, 0.12, 0.24, -0.17),
+                   (-0.15, 0.12, 0.24, -0.17), (-0.45, 0.07, 0.16, -0.08), (-0.62, 0.02, 0.05, 0.0))
+        loft(pants, [
+            [(p[0], p[1] + y, p[2]) for p in fuselage_section(f + df * k, hw * k, c + top * k, c + bot * k, 0.8, 3)]
+            for df, hw, top, bot in profile
+        ])
+    nodes.append(("WheelPants", pants.smooth(50.0), None))
 
     # Trim stripe along the fuselage side.
     stripe = Mesh(RED)
     for side in (-1, 1):
-        y = side * 0.555
-        stripe.quad((1.0, y * 1.005, -0.05), (-1.9, side * 0.405, 0.12), (-1.9, side * 0.405, 0.2), (1.0, y * 1.005, 0.05), (0.0, 0.0, 0.3))
+        # Cheat line from the cowling back past the cabin, then a thinner
+        # accent line toward the tail. Stations follow the fuselage sides.
+        for stations, band0, band1 in (
+            (((1.95, 0.42), (1.25, 0.52), (1.00, 0.55), (0.20, 0.55), (-0.90, 0.53), (-1.90, 0.40)), (-0.12, 0.04), (0.08, 0.24)),
+            (((-1.90, 0.40), (-4.20, 0.20)), (0.08, 0.15), (0.30, 0.36)),
+        ):
+            f0, f1 = stations[0][0], stations[-1][0]
+            band = lambda f: tuple(lo + (hi - lo) * (f - f0) / (f1 - f0) for lo, hi in zip(band0, band1))
+            for (fa, wa), (fb, wb) in zip(stations, stations[1:]):
+                (za0, za1), (zb0, zb1) = band(fa), band(fb)
+                ya, yb = side * (wa + 0.006), side * (wb + 0.006)
+                stripe.quad((fa, ya, za0), (fb, yb, zb0), (fb, yb, zb1), (fa, ya, za1), (fa, 0.0, za0))
     nodes.append(("Stripe", stripe, None))
     cockpit(nodes)
     return nodes
