@@ -14,6 +14,7 @@ mod geo;
 mod hud;
 mod input;
 mod instruments;
+mod noise;
 mod paths;
 mod sim;
 mod terrain;
